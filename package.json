@@ -1,0 +1,9 @@
+{
+  "name": "rippin-lips",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Rippin' Lips fishing game with online tournaments",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
