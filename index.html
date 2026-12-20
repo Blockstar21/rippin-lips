@@ -252,13 +252,13 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
   <div id="lakePick"><button class="alt" id="bLakePrev" aria-label="Previous location">&#9664;</button><div><b id="lakeName"></b><small id="lakeBlurb"></small></div><button class="alt" id="bLakeNext" aria-label="Next location">&#9654;</button></div>
   <p id="menuTag">Nine species, a fish finder, and a five-fish limit. Find the structure, pick the right bait, and don't horse 'em.</p>
   <div id="forecast"></div>
-  <button id="bTour">Tournament day</button><button id="bFree" class="alt">Free fishing</button><button id="bHelp" class="alt">How to play</button>
+  <button id="bTour">Tournament day</button><button id="bFree" class="alt">Free fishing</button><button id="bHelp" class="alt">How to play</button><button id="bVR" hidden>Enter VR</button>
   <div id="online" hidden>
     <div id="onlineOn" hidden><button id="bOnline">Online tournament</button><button id="bAcct" class="alt">Sign in</button><small id="acctLbl"></small></div>
     <small id="onlineOff" hidden>Online tournaments and accounts work on the public game site.</small>
   </div>
   <p id="best" style="font-size:14px;opacity:.8"></p>
-  <p id="ver" style="font-size:12px;opacity:.55;margin:2px 0 0">Update 76</p>
+  <p id="ver" style="font-size:12px;opacity:.55;margin:2px 0 0">Update 77</p>
 </div></div>
 
 <div class="screen" id="help"><div class="card">
@@ -277,6 +277,11 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
     <li>Catch card: A picks the highlighted button, X keeps the fish, Y lets it go</li>
     <li>Menus: d-pad or left stick moves the highlight, A selects, B goes back</li>
     <li>D-pad up/down: reel speed, left/right: drag. Y: camera. LB: tackle box. View: map. Menu: pause. Right stick: trolling motor. LT: reel straight in to recast. Click either stick: drive / fish</li></ul>
+  <h3>VR (Meta Quest)</h3><ul>
+    <li>Open the game at its own web address in the Quest browser and press Enter VR. You stand on the front deck with the rod in your right hand</li>
+    <li>Cast: hold the right trigger, swing the rod back over your shoulder and forward, and let go of the trigger. A faster swing casts farther</li>
+    <li>Reel: left trigger, push the right stick up, or crank circles with your left hand. Flick the rod to twitch. Lift it sharply to set the hook and to pump a fish up</li>
+    <li>Left stick: trolling motor (drives the boat after B). Right stick: turn. A: set the hook or keep. B: drive or fish, or let a fish go. X: next lure. Y: pause. Point and pull the trigger on the floating menus</li></ul>
   <p id="padTest" style="font-size:12px;opacity:.7;margin:4px 0 0"></p>
   <h3>Touch</h3><ul>
     <li>Stick steers and aims. Hold the big button to cast and reel. The blue MOTOR stick runs the trolling motor while you fish. RE-CAST brings your lure straight back. Swipe down anywhere, or pull the MOTOR stick down, to set the hook. TWITCH, HOOK, CAM, LURE, BOAT and MAP do what they say. − and + change reel speed</li></ul>
@@ -286,7 +291,7 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
 <div class="screen" id="pause"><div class="card" style="text-align:center">
   <h2>Paused</h2>
   <div id="pStats"></div>
-  <button id="bResume">Resume</button><button id="bPHelp" class="alt">How to play</button><button id="bQual" class="alt">Graphics: High</button><button id="bQuit" class="alt">Main menu</button>
+  <button id="bResume">Resume</button><button id="bPHelp" class="alt">How to play</button><button id="bPVR" class="alt" hidden>Enter VR</button><button id="bQual" class="alt">Graphics: High</button><button id="bQuit" class="alt">Main menu</button>
 </div></div>
 
 <div class="screen" id="acct"><div class="card">
@@ -363,7 +368,7 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
 
 <!-- each game update bumps v so phones never run a mix of old and new files -->
 <script src="quest.js"></script>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./js/assets.js":"./js/assets.js?v=76","./js/audio.js":"./js/audio.js?v=76","./js/fish.js":"./js/fish.js?v=76","./js/gear.js":"./js/gear.js?v=76","./js/impostor.js":"./js/impostor.js?v=76","./js/lakes.js":"./js/lakes.js?v=76","./js/life.js":"./js/life.js?v=76","./js/online.js":"./js/online.js?v=76","./js/upgrade.js":"./js/upgrade.js?v=76","./js/world.js":"./js/world.js?v=76"}}</script>
-<script type="module" src="js/main.js?v=76"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./js/assets.js":"./js/assets.js?v=77","./js/audio.js":"./js/audio.js?v=77","./js/fish.js":"./js/fish.js?v=77","./js/gear.js":"./js/gear.js?v=77","./js/impostor.js":"./js/impostor.js?v=77","./js/lakes.js":"./js/lakes.js?v=77","./js/life.js":"./js/life.js?v=77","./js/online.js":"./js/online.js?v=77","./js/upgrade.js":"./js/upgrade.js?v=77","./js/world.js":"./js/world.js?v=77","./js/vr.js":"./js/vr.js?v=77"}}</script>
+<script type="module" src="js/main.js?v=77"></script>
 </body>
 </html>

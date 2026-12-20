@@ -8,6 +8,8 @@ import { Sfx } from './audio.js';
 import { SkyBlend, setSkyRes, assetStatus } from './assets.js';
 import { upgradeWorld } from './upgrade.js';
 import { buildRod } from './gear.js';
+import { createVR } from './vr.js';
+let VR = null, vrDt = 1 / 72; // set up near the end; used by input, toasts and the camera
 import { makeBirds, makeDragonflies, makeBaitfish, makeTurtles, makeHeron } from './life.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -30,7 +32,7 @@ const QUALITY = {
   medium: { name: 'Medium', pr: 1.5, prMin: 0.75, shadows: true, refl: true, reflDiv: 3, reflEvery: 2, shadowEvery: 2, bloom: true, msaa: 0, fxaa: true, density: 0.75, shadowMap: 1024, lite: true },
   low: { name: 'Low', pr: 1, prMin: 0.6, shadows: false, refl: false, bloom: false, msaa: 0, fxaa: true, density: 0.45, lite: true },
 };
-let qName = matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
+let qName = matchMedia('(pointer: coarse)').matches || /OculusBrowser|Quest|Pico/i.test(navigator.userAgent || '') ? (/OculusBrowser|Quest|Pico/i.test(navigator.userAgent || '') ? 'low' : 'medium') : 'high'; // headsets start on Low so VR stays smooth
 try { qName = localStorage.getItem('rl_q2') || qName; } catch (e) { }
 const Q = QUALITY[qName] || QUALITY.high;
 const canvas = $('gl');
@@ -40,6 +42,7 @@ const PR_MAX = Math.min(DPR, Q.pr), PR_MIN = Math.min(PR_MAX, Q.prMin);
 let prNow = PR_MAX;
 renderer.setPixelRatio(prNow);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.xr.enabled = true; // WebXR for the VR mode; does nothing until a headset session starts
 renderer.shadowMap.enabled = Q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.04, 6000);
@@ -1230,6 +1233,16 @@ function pollInput() {
     if (pad.pr(12)) ev.add('navUp'); if (pad.pr(13)) ev.add('navDown'); if (pad.pr(14)) ev.add('navLeft'); if (pad.pr(15)) ev.add('navRight');
     if (pad.nav === 12) ev.add('navUp'); if (pad.nav === 13) ev.add('navDown'); if (pad.nav === 14) ev.add('navLeft'); if (pad.nav === 15) ev.add('navRight');
   }
+  if (VR && VR.active) {
+    const v = VR.poll(vrDt, G, rodTip);
+    for (const e of v.ev) ev.add(e);
+    prim = prim || v.primary; steer += v.steer; thr += v.throttle; tx += v.trollX; ty += v.trollY;
+    if (G.mode === 'fight' && G.hooked) { // which side the rod is held from the line steers the fish
+      const rb = new V3(), rd = new V3();
+      if (VR.rodPose(rb, rd)) { const ld = G.hooked.pos.clone().sub(rb).setY(0).normalize(); rd.y = 0; rd.normalize(); const a = Math.atan2(ld.x * rd.z - ld.z * rd.x, ld.dot(rd)); steer += clamp(-a / 0.7, -1, 1); }
+    }
+    if (ev.has('vrLure')) { if (L.state === 'rod' && G.mode !== 'drive') { G.lure = (G.lure + 1) % LURES.length; tieLure(); toast('Tied on: ' + LURES[G.lure].name, 1.6); } else toast('Reel in first'); }
+  }
   if (G.mode === 'drive') { steer += tx; thr += ty; }
   if (G.mode === 'bite' && ev.has('twitch')) ev.add('hook');
   I.steer = clamp(steer, -1, 1); I.throttle = clamp(thr, -1, 1); I.primary = prim;
@@ -1241,7 +1254,7 @@ function pollInput() {
 function lbOz(w) { let lb = Math.floor(w), oz = Math.round((w - lb) * 16); if (oz === 16) { lb++; oz = 0; } return `${lb} lb ${oz} oz`; }
 function clockStr(m) { const h = Math.floor(m / 60) % 24, mm = Math.floor(m % 60); return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; }
 let toastT = 0;
-function toast(msg, dur = 2.2) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); toastT = dur; }
+function toast(msg, dur = 2.2) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); toastT = dur; if (VR && VR.active) VR.toast(msg, Math.max(2.5, dur)); }
 const PROMPTS = {
   cast: { kb: 'Hold Space to wind up', pad: 'Hold A to wind up', touch: 'Hold CAST to wind up' },
   release: { kb: 'Release to cast', pad: 'Release A to cast', touch: 'Release to cast' },
@@ -1746,8 +1759,8 @@ function finishCatch(keep) {
     G.log[G.log.length - 1].kept = true;
   } else { toast('Released. Good luck, buddy.'); }
   show('catchCard', false); angler.userData.bigCatch = false;
-  if (!kept && f.lm <= 1.3) { startRelease(f); renderWell(); return; }
-  if (kept && f.lm <= 1.3 && boat.userData.well) { startKeep(f); renderWell(); return; }
+  if (!kept && f.lm <= 1.3 && !(VR && VR.active)) { startRelease(f); renderWell(); return; }
+  if (kept && f.lm <= 1.3 && boat.userData.well && !(VR && VR.active)) { startKeep(f); renderWell(); return; }
   // he lowers a released fish back in and it kicks off; a keeper goes down into the livewell
   f.mesh.material = f.sp.mat; f.state = kept ? 'kept' : 'released'; f.relT = 0; f.relFrom = f.pos.clone(); f.mesh.visible = true;
   G.relCam = { f, t: 0, dur: kept ? 1.1 : 2.8 }; // the camera stays on the fish while it goes back or into the livewell
@@ -2197,6 +2210,10 @@ function updateRod(dt) {
   else if (G.mode === 'charge') { lineDir = dir.clone().negate().add(new V3(0, -0.45, 0)).addScaledVector(right, -0.75).normalize(); bend = Math.max(bend, 0.08 + G.power * 0.32); }
   if (L.state !== 'rod' && !castFlex) { lineDir = L.pos.clone().sub(rodBase).normalize(); if (G.mode === 'retrieve' && I.primary) bend = Math.max(bend, 0.12); if (G.mode === 'bite') bend = 0.5; }
   const vis = G.mode !== 'drive' && G.mode !== 'menu' && G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep';
+  if (VR && VR.active && vis) { // the rod is in your right hand
+    const vb = new V3(), vd = new V3();
+    if (VR.rodPose(vb, vd)) { rodBase.copy(vb); d0.copy(vd); }
+  }
   const spinning = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary ? REEL[G.reel - 1] * dt * 22 : 0;
   rodTip.copy(rod.pose(rodBase, (i, n) => { const s = (i + 0.5) / n; return tmpA.copy(d0).lerp(lineDir, clamp(bend * s * s, 0, 0.95)).normalize(); }, vis, spinning));
 
@@ -2223,6 +2240,7 @@ function updateRod(dt) {
 const camPos = new V3(), camLook = new V3();
 let camInit = false;
 function updateCamera(dt) {
+  if (VR && VR.active) { G.camUnder = false; return; } // in VR the headset is the camera
   if (G.closeup) { G.camUnder = camera.position.y < 0; return; }
   const t = U.uTime.value;
   const aw = bowWorld();
@@ -2701,6 +2719,7 @@ const clockRate = 720 / 900; // 12 game hours in 15 real minutes
 let last = performance.now();
 let frameNo = 0;
 function frame(now) {
+  if (VR && VR.active) return; // the headset drives its own loop
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
   governFrameRate(raw);
   if (Q.shadowEvery && Q.shadows) { renderer.shadowMap.autoUpdate = false; if (frameNo % Q.shadowEvery === 0) renderer.shadowMap.needsUpdate = true; }
@@ -2710,6 +2729,52 @@ function frame(now) {
   renderReflection();
   composer.render();
   requestAnimationFrame(frame);
+}
+// ---------- VR (WebXR, e.g. Meta Quest) ----------
+let xrLast = 0, xrFrameNo = 0, vrHinted = {};
+const VR_HINTS = {
+  aim: 'Hold the right trigger, swing the rod back over your shoulder and forward, and let go of the trigger to cast.',
+  retrieve: 'Reel with the left trigger, by pushing the right stick up, or by cranking circles with your left hand. Flick the rod to twitch.',
+  bite: 'Lift the rod sharply to set the hook!',
+  fight: 'Keep reeling. Hold the rod off to the side to steer him, lift to pump.',
+  drive: 'Left stick drives the boat, right trigger is the gas. B to stop and fish.',
+};
+function vrWrist() {
+  const tot = G.livewell.reduce((a, x) => a + x.w, 0);
+  return [clockStr(G.clock), `Livewell ${G.livewell.length}/5 · ${lbOz(tot)}`, `${LURES[G.lure].name} · reel ${G.reel}`];
+}
+function vrPanels() {
+  const m = G.mode;
+  if (m === 'menu') VR.showPanel('menu', { title: "Rippin' Lips VR", lines: [LAKE.name, 'Rod in your right hand. Swing and let go of the trigger to cast. Left stick: trolling motor. Right stick: turn. B: drive or fish. X: change lure. Y: pause.'], buttons: [{ id: 'tour', label: 'Tournament day', primary: true }, { id: 'free', label: 'Free fishing' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'tour') $('bTour').click(); else if (id === 'free') $('bFree').click(); else VR.exit(); });
+  else if (m === 'paused') VR.showPanel('pause', { title: 'Paused', lines: [clockStr(G.clock) + ' · ' + LAKE.name], buttons: [{ id: 'resume', label: 'Resume', primary: true }, { id: 'menu', label: 'Main menu' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'resume') resume(); else if (id === 'menu') $('bQuit').click(); else { resume(); VR.exit(); } });
+  else if (m === 'catch' && G.hooked) { const f = G.hooked; VR.showPanel('catch' + G.log.length, { title: f.sp.name, lines: [lbOz(f.weight) + ' · ' + f.len.toFixed(1) + ' in', $('cNote').textContent || '', 'A keeps him, B lets him go'], buttons: [{ id: 'keep', label: 'Keep', primary: true }, { id: 'rel', label: 'Release' }] }, (id) => { if (G.mode !== 'catch') return; if (id === 'keep') finishCatch(true); else finishCatch(false); }); }
+  else if (m === 'results') VR.showPanel('results', { title: 'Weigh-in', lines: [$('resTotal').textContent || '', $('resNote').textContent || ''], buttons: [{ id: 'again', label: 'Fish another day', primary: true }, { id: 'menu', label: 'Main menu' }] }, (id) => { if (id === 'again') $('bAgain').click(); else $('bMenu2').click(); });
+  else if (m === 'tackle') { closeTackle(); VR.showPanel(null); }
+  else VR.showPanel(null);
+  if (VR_HINTS[m] && !vrHinted[m]) { vrHinted[m] = true; VR.toast(VR_HINTS[m], 5); }
+}
+function xrFrame(fixedDt) {
+  const now = performance.now(), dt = typeof fixedDt === 'number' ? fixedDt : Math.min(0.05, Math.max(0.001, (now - xrLast) / 1000)); xrLast = now; vrDt = dt;
+  if (Q.shadows) { renderer.shadowMap.autoUpdate = false; if (xrFrameNo % 3 === 0) renderer.shadowMap.needsUpdate = true; }
+  xrFrameNo++;
+  step(dt);
+  angler.visible = false; // you are the fisherman
+  VR.update(dt, G, B, { rodVisible: rod.root.visible, wrist: vrWrist() });
+  vrPanels();
+  const xe = renderer.xr.enabled; renderer.xr.enabled = false; try { updateEnvMap(); } finally { renderer.xr.enabled = xe; }
+  world.waterU.uUseRefl.value = 0;
+  renderer.render(scene, VR.head);
+  VR.syncCamera(camera);
+}
+function setupVR() {
+  VR = createVR({
+    renderer, scene, boat, LAKE,
+    onSupport: (ok) => { for (const id of ['bVR', 'bPVR']) { const b = $(id); if (b) b.hidden = !ok; } },
+    onEnter: () => { angler.visible = false; vrHinted = {}; xrLast = performance.now(); renderer.setAnimationLoop(xrFrame); G.input = 'vr'; for (const id of ['help', 'pause', 'catchCard', 'tackle']) show(id, false); if (G.mode === 'paused') resume(); },
+    onExit: () => { renderer.setAnimationLoop(null); angler.visible = true; G.input = 'kb'; camInit = false; last = performance.now(); resize(); requestAnimationFrame(frame); if (G.mode === 'catch') show('catchCard', true); },
+    onError: (e) => { toast(/Security|NotAllowed|permission|feature/i.test(String(e && (e.name + e.message))) ? 'VR is blocked inside this page. Open the game at its own web address to play in VR.' : "Couldn't start VR: " + ((e && e.message) || 'unknown error'), 4.5); },
+  });
+  for (const id of ['bVR', 'bPVR']) { const b = $(id); if (b) b.onclick = () => { sfx.init(); VR.enter(); }; }
 }
 function step(dt) {
   U.uTime.value += dt;
@@ -2869,8 +2934,9 @@ function boot(d) {
     Object.assign(G, { game: d.game, clock: d.clock, day: d.day, weather: WEATHERS[d.wi] || WEATHERS[0], wind: d.wind, temp: d.temp, livewell: d.livewell || [], log: d.log || [], lure: d.lure | 0, colors: LURES.map((lu, i) => Math.min(lu.colors.length - 1, (d.colors || [])[i] | 0)), line: LINES.includes(d.line) ? d.line : G.line, drag: d.drag || G.drag, reel: d.reel || 3 });
     B.pos.set(d.bx, 0, d.bz); B.heading = d.bh; G.mode = 'drive'; show('menu', false); document.body.classList.remove('inmenu'); tieLure(); renderWell();
   } else toMenu();
+  try { setupVR(); } catch (e) { console.warn('VR setup failed', e); }
   if (!/norun/.test(location.search)) requestAnimationFrame(frame);
 }
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
 Online.init({ G, LAKE, LAKES, chooseLake, WEATHERS, startGame, toast, lbOz, show, speciesName: (id) => (SPECIES_ALL.find((x) => x.id === id) || { name: id }).name, lakeName: (id) => (LAKES.find((l) => l.id === id) || { name: id }).name });
-window.__cover = cover; window.__rl = { G, B, L, fishes, step, assetsReady, rodTip, rodBase, skyBlend, world, shorePoint, heightAt, tie: () => tieLure(), lureObj, landFish: () => landFish(), startFight: (f) => startFight(f), renderer, scene, camera, startGame, I, render: () => { updateEnvMap(); renderReflection(); composer.render(); } };
+window.__cover = cover; window.__rl = { get VR() { return VR; }, xrFrame: (d) => xrFrame(d), vrPanels: () => vrPanels(), G, B, L, fishes, step, assetsReady, rodTip, rodBase, skyBlend, world, shorePoint, heightAt, tie: () => tieLure(), lureObj, landFish: () => landFish(), startFight: (f) => startFight(f), renderer, scene, camera, startGame, I, render: () => { updateEnvMap(); renderReflection(); composer.render(); } };
