@@ -1,0 +1,639 @@
+// Swaps the drawn stand-ins for photo-scanned assets once they have loaded.
+import * as THREE from 'three';
+import { loadTex, loadGLB, loadTrees } from './assets.js';
+import { patchUnderwater, heightAt, bankXZ, bankDist, rng, fbm, bakeGroup } from './world.js';
+import { makeForest } from './impostor.js';
+
+const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), e3 = new THREE.Euler();
+
+
+// Pull every mesh out of a glTF scene as {geometry, material}, baked into scene space and normalised
+// so the base sits at y=0 and the footprint is centred.
+function meshesOf(gltf, opts = {}) {
+  const out = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+    if (opts.xUp) g.rotateZ(Math.PI / 2);
+    out.push({ g, m: o.material, name: o.name });
+  });
+  if (opts.separate) return out.map((p) => normalise([p]));
+  return [normalise(out)];
+}
+function normalise(parts) {
+  const box = new THREE.Box3();
+  for (const p of parts) { p.g.computeBoundingBox(); box.union(p.g.boundingBox); }
+  const c = box.getCenter(new THREE.Vector3());
+  for (const p of parts) p.g.translate(-c.x, -box.min.y, -c.z);
+  const size = box.getSize(new THREE.Vector3());
+  return { parts, size, radius: Math.max(size.x, size.z) / 2 };
+}
+function prepMat(m, o = {}) {
+  m = m.clone();
+  if (o.color) m.color.multiply(new THREE.Color(o.color));
+  m.envMapIntensity = o.env ?? 0.6;
+  if (o.side) m.side = o.side;
+  if (m.map) m.map.anisotropy = 8;
+  return patchUnderwater(m, { caustics: o.caustics });
+}
+function instanced(model, list, scene, o = {}) {
+  // list: [x, y, z, scale, yaw, tiltX, tiltZ] or a matrix in place of the list entry
+  const meshes = [];
+  for (const p of model.parts) {
+    const im = new THREE.InstancedMesh(p.g, prepMat(p.m, o), list.length);
+    list.forEach((t, i) => {
+      if (t.isMatrix4) im.setMatrixAt(i, t);
+      else { q4.setFromEuler(e3.set(t[5] || 0, t[4] || 0, t[6] || 0, 'YXZ')); m4.compose(v3.set(t[0], t[1], t[2]), q4, s3.set(t[3], t[3] * (t[7] || 1), t[3])); im.setMatrixAt(i, m4); }
+    });
+    im.castShadow = o.cast !== false; im.receiveShadow = true;
+    im.userData.maxDist = o.maxDist || 0; im.userData.noRefl = !!o.noRefl;
+    if (p.m.color && list.length) { /* keep material colour */ }
+    scene.add(im); meshes.push(im);
+  }
+  return meshes;
+}
+
+// Break a big InstancedMesh into grid cells so the camera, shadow and reflection passes can skip cells out of view,
+// and so cells beyond a set distance can be switched off.
+export function splitInstanced(im, cell = 150) {
+  const n = im.count, buckets = new Map(), mm = new THREE.Matrix4(), c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    im.getMatrixAt(i, mm); const k = Math.floor(mm.elements[12] / cell) + ',' + Math.floor(mm.elements[14] / cell);
+    if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(i);
+  }
+  if (buckets.size <= 1) { im.computeBoundingSphere(); return [im]; }
+  const out = [];
+  for (const idx of buckets.values()) {
+    const m = new THREE.InstancedMesh(im.geometry, im.material, idx.length);
+    idx.forEach((j, i) => { im.getMatrixAt(j, mm); m.setMatrixAt(i, mm); if (im.instanceColor) { im.getColorAt(j, c); m.setColorAt(i, c); } });
+    m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow; m.customDepthMaterial = im.customDepthMaterial;
+    m.userData = { ...im.userData }; m.visible = im.visible; m.renderOrder = im.renderOrder;
+    m.computeBoundingSphere(); im.parent.add(m); out.push(m);
+  }
+  im.parent.remove(im);
+  return out;
+}
+
+// Skin and cloth detail for the angler: light bleeding through skin at the shadow edge, and a
+// woven fabric bump on the jacket, shirt and jeans.
+function weaveNormal(kind) {
+  const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), img = g.createImageData(N, N), h = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v;
+    if (kind === 'denim') v = Math.sin((x + y) * Math.PI / 4) * 0.6 + Math.sin(y * Math.PI / 2) * 0.2;
+    else if (kind === 'canvas') v = (Math.sin(x * Math.PI / 4) * Math.sin(y * Math.PI / 4) > 0 ? 0.5 : -0.5) * (0.7 + 0.3 * Math.sin(x * 0.7 + y * 1.3));
+    else v = Math.sin(x * Math.PI / 2) * 0.35 + Math.sin(y * Math.PI / 2) * 0.35;
+    h[y * N + x] = v + (Math.random() - 0.5) * 0.25;
+  }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N], dy = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
+    const nx = -dx * 0.5, ny = -dy * 0.5, l = Math.hypot(nx, ny, 1), i = (y * N + x) * 4;
+    img.data[i] = (nx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (ny / l * 0.5 + 0.5) * 255; img.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; return t;
+}
+export function detailAngler(model) {
+  model.updateMatrixWorld(true);
+  const weaves = {};
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    if (/Cloth_(jacket|shirt|jeans)/.test(m.name)) {
+      const kind = /jeans/.test(m.name) ? 'denim' : /jacket/.test(m.name) ? 'canvas' : 'knit';
+      const t = weaves[kind] || (weaves[kind] = weaveNormal(kind));
+      // the cloth already has its own normal map: tile the weave on top through the shader
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uWeave = { value: t }; sh.uniforms.uWeaveRep = { value: kind === 'denim' ? 70 : 55 };
+        sh.fragmentShader = 'uniform sampler2D uWeave; uniform float uWeaveRep;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          #ifdef USE_UV
+          { vec3 wv = texture2D(uWeave, vUv * uWeaveRep).xyz * 2.0 - 1.0; vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); vec2 tx = dFdx(vUv), ty = dFdy(vUv);
+            vec3 T = normalize(dpx * ty.y - dpy * tx.y), Bt = normalize(cross(normal, T)); normal = normalize(normal + (T * wv.x + Bt * wv.y) * 0.35); }
+          #endif`);
+      };
+      m.customProgramCacheKey = () => 'weave-' + kind; m.needsUpdate = true;
+    }
+    if (m.name === 'Skin' && o.isSkinnedMesh) {
+      m.roughness = 0.55;
+      m.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          // light bleeding through skin: a warm glow along the edge of shadow
+          #if NUM_DIR_LIGHTS > 0
+          { float nl = dot(normal, normalize(directionalLights[0].direction));
+            reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.16, 0.08) * directionalLights[0].color * smoothstep(-0.35, 0.15, nl) * (1.0 - smoothstep(0.15, 0.6, nl)) * 0.35; }
+          #endif`);
+      };
+      m.customProgramCacheKey = () => 'skin-detail'; m.needsUpdate = true;
+    }
+  });
+}
+
+// An inflatable suspender life jacket like the tournament pros wear: two padded straps over the
+// shoulders, a waist belt and the inflator pouch. Each piece borrows the skin weights of the nearest
+// point on the body so it bends and twists with him.
+export function dressPFD(model) {
+  model.updateMatrixWorld(true);
+  let body = null; const pts = [];
+  model.traverse((o) => { if (o.isSkinnedMesh && /jacket|shirt/i.test(o.name)) { if (!body || /jacket/i.test(o.name)) body = o; } });
+  if (!body) return;
+  const v = new THREE.Vector3(), Pb = body.geometry.attributes.position;
+  for (let k = 0; k < Pb.count; k++) pts.push(v.fromBufferAttribute(Pb, k).applyMatrix4(body.matrixWorld).clone());
+  const bone = (n) => { const b = model.getObjectByName(n); return b ? b.getWorldPosition(new THREE.Vector3()) : null; };
+  const pel = bone('pelvis'), sp3 = bone('spine_03'), clL = bone('clavicle_l'), nk = bone('neck_01');
+  if (!pel || !sp3 || !clL || !nk) return;
+  const side = Math.sign(clL.x - nk.x) || 1;
+  const cx = (pel.x + sp3.x) / 2, cz = (pel.z + sp3.z) / 2;
+  const near = (x, y, r = 0.03) => pts.filter((q) => Math.abs(q.x - x) < r && Math.abs(q.y - y) < r);
+  const surf = (x, y, front) => { const n = near(x, y); if (!n.length) return front ? cz + 0.12 : cz - 0.12; return n.reduce((m, q) => front ? Math.max(m, q.z) : Math.min(m, q.z), front ? -9 : 9); };
+  const topY = (x, z) => { const n = pts.filter((q) => Math.abs(q.x - x) < 0.025 && Math.abs(q.z - z) < 0.03); return n.length ? n.reduce((m, q) => Math.max(m, q.y), -9) : nk.y - 0.03; };
+  const waistY = pel.y + 0.1, shY = nk.y - 0.06, off = 0.013;
+  const strapM = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.7 });
+  const trimM = new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.55 });
+  const tabM = new THREE.MeshStandardMaterial({ color: 0xf2c418, roughness: 0.5 });
+  const parts = [];
+  for (const sd of [-1, 1]) {
+    const c = [];
+    const xs = (t) => cx + sd * side * (0.1 - 0.012 * t);
+    for (let k = 0; k <= 8; k++) { const t = k / 8, y = waistY + (shY - waistY) * t, x = xs(t); c.push(new THREE.Vector3(x, y, surf(x, y, true) + off)); }
+    const xt = xs(1), zf = surf(xt, shY, true), zb = surf(xt, shY, false);
+    for (let k = 1; k < 6; k++) { const a = k / 6, z = zf + (zb - zf) * a; c.push(new THREE.Vector3(xt, Math.min(shY + 0.045, Math.max(shY, topY(xt, z))) + off, z)); }
+    for (let k = 0; k <= 8; k++) { const t = 1 - k / 8, y = waistY + (shY - waistY) * t, x = cx + sd * side * (0.088 + 0.012 * (1 - t)); c.push(new THREE.Vector3(x, y, surf(x, y, false) - off)); }
+    const curve = new THREE.CatmullRomCurve3(c);
+    const g = new THREE.TubeGeometry(curve, 48, 0.019, 7, false);
+    // flatten the tube into a wide padded strap lying on the body
+    { const P = g.attributes.position, tan = new THREE.Vector3(), q = new THREE.Vector3(), w = new THREE.Vector3();
+      for (let k = 0; k < P.count; k++) {
+        q.fromBufferAttribute(P, k); const u = Math.floor(k / 8) / 48; const ctr = curve.getPointAt(Math.min(1, u)); curve.getTangentAt(Math.min(1, u), tan);
+        w.copy(q).sub(ctr); const nrm = new THREE.Vector3(ctr.x - cx, 0, ctr.z - cz); if (ctr.y > shY - 0.01) nrm.set(0, 1, 0); nrm.normalize();
+        const dn = w.dot(nrm); w.addScaledVector(nrm, -dn * 0.55); P.setXYZ(k, ctr.x + w.x, ctr.y + w.y, ctr.z + w.z);
+      }
+      g.computeVertexNormals(); }
+    parts.push([g, strapM]);
+    // red piping stripe down the front of each strap
+    const pg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(c.slice(0, 9).map((p) => p.clone().add(new THREE.Vector3(0, 0, 0.011)))), 20, 0.004, 4, false);
+    parts.push([pg, trimM]);
+  }
+  // waist belt
+  const ring = [];
+  for (let k = 0; k < 28; k++) {
+    const a = k / 28 * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+    const n = pts.filter((q) => Math.abs(q.y - waistY) < 0.03 && Math.abs(q.x - cx) < 0.165 && ((q.x - cx) * dx + (q.z - cz) * dz) > 0 && Math.abs((q.x - cx) * dz - (q.z - cz) * dx) < 0.03).map((q) => (q.x - cx) * dx + (q.z - cz) * dz).sort((a, b) => a - b);
+    const r = n.length ? Math.min(0.2, n[Math.floor(n.length * 0.8)]) : 0.15;
+    ring.push(new THREE.Vector3(cx + dx * (r + off), waistY, cz + dz * (r + off)));
+  }
+  const belt = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 56, 0.016, 6, true);
+  belt.scale(1, 1.5, 1); belt.translate(0, -waistY * 0.5, 0);
+  parts.push([belt, strapM]);
+  // inflator pouch on the right hip with its yellow pull tab
+  const hipA = side > 0 ? -0.5 : 0.5, hp = ring[Math.round(((hipA / (Math.PI * 2)) + 1) % 1 * 28) % 28];
+  const pouch = new THREE.BoxGeometry(0.075, 0.06, 0.035, 2, 2, 2);
+  { const P = pouch.attributes.position; for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k), z = P.getZ(k); const r = 1 - 0.18 * (Math.abs(x) / 0.0375) * (Math.abs(y) / 0.03); P.setXYZ(k, x * r, y * r, z); } pouch.computeVertexNormals(); }
+  const ang = Math.atan2(hp.x - cx, hp.z - cz);
+  pouch.rotateY(ang); pouch.translate(hp.x + Math.sin(ang) * 0.015, waistY - 0.005, hp.z + Math.cos(ang) * 0.015);
+  parts.push([pouch, trimM]);
+  const tab = new THREE.BoxGeometry(0.012, 0.045, 0.006); tab.rotateY(ang); tab.translate(hp.x + Math.sin(ang) * 0.036 + Math.cos(ang) * 0.02, waistY - 0.04, hp.z + Math.cos(ang) * 0.036 - Math.sin(ang) * 0.02);
+  parts.push([tab, tabM]);
+  // skin every piece to the nearest body vertex
+  const J = body.geometry.attributes.skinIndex, W = body.geometry.attributes.skinWeight;
+  const inv = body.matrixWorld.clone().invert();
+  const GC = [J.getX, J.getY, J.getZ, J.getW];
+  for (const [g, m] of parts) {
+    const P = g.attributes.position, n = P.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let k = 0; k < n; k++) {
+      v.fromBufferAttribute(P, k);
+      let best = 0, bd = 1e9; for (let j = 0; j < pts.length; j += 2) { const d = pts[j].distanceToSquared(v); if (d < bd) { bd = d; best = j; } }
+      for (let c = 0; c < 4; c++) { si[k * 4 + c] = GC[c].call(J, best); sw[k * 4 + c] = GC[c].call(W, best); }
+      v.applyMatrix4(inv); P.setXYZ(k, v.x, v.y, v.z);
+    }
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); g.computeVertexNormals();
+    const sm = new THREE.SkinnedMesh(g, m); sm.castShadow = true; sm.receiveShadow = true; sm.frustumCulled = false;
+    body.parent.add(sm); sm.position.copy(body.position); sm.quaternion.copy(body.quaternion); sm.scale.copy(body.scale);
+    sm.bind(body.skeleton, body.bindMatrix);
+  }
+}
+
+// A fishing cap and wrap-around polarized sunglasses, sized from the head of the scanned angler and
+// parented to the head bone so they follow every look and cast.
+export function dressAngler(model) {
+  model.updateMatrixWorld(true);
+  const head = model.getObjectByName('head'); if (!head) return;
+  const pts = [], v = new THREE.Vector3();
+  let eyes = null;
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const hi = o.skeleton.bones.indexOf(head); if (hi < 0) return;
+    const P = o.geometry.attributes.position, J = o.geometry.attributes.skinIndex, Wt = o.geometry.attributes.skinWeight;
+    const isEye = /^Eyes/.test(o.name) || /Eye/.test(o.material.name || '');
+    for (let k = 0; k < P.count; k++) {
+      const w = (J.getX(k) === hi ? Wt.getX(k) : 0) + (J.getY(k) === hi ? Wt.getY(k) : 0) + (J.getZ(k) === hi ? Wt.getZ(k) : 0) + (J.getW(k) === hi ? Wt.getW(k) : 0);
+      if (w < 0.6) continue;
+      v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld);
+      if (isEye) { if (!eyes) eyes = new THREE.Box3(); eyes.expandByPoint(v); } else pts.push(v.clone());
+    }
+  });
+  if (pts.length < 50) return;
+  const box = new THREE.Box3().setFromPoints(pts), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  // head shell: widest part of the skull above the eyes
+  const top = box.max.y, rx = size.x / 2, rz = size.z / 2;
+  const eyeY = eyes ? eyes.getCenter(new THREE.Vector3()).y : top - size.y * 0.42, eyeZ = eyes ? eyes.max.z : box.max.z;
+  const grp = new THREE.Group();
+  const capM = new THREE.MeshStandardMaterial({ color: 0x22313f, roughness: 0.88 });
+  const brimM = new THREE.MeshStandardMaterial({ color: 0x1a2530, roughness: 0.8, side: THREE.DoubleSide });
+  const patchM = new THREE.MeshStandardMaterial({ color: 0xe8792a, roughness: 0.6 });
+  const base = eyeY + (top - eyeY) * 0.4, crownH = (top - base) * 1.1, cx = rx * 1.09, cz = rz * 1.07;
+  // ball-cap crown: a dome that sits low on the forehead and a touch higher at the back
+  const cg = new THREE.SphereGeometry(1, 30, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  { const p = cg.attributes.position; for (let k = 0; k < p.count; k++) { const z = p.getZ(k), y = p.getY(k); p.setY(k, y * (1 - 0.12 * y) - Math.max(0, -z) * 0.1 * (1 - y)); } cg.computeVertexNormals(); }
+  const crown = new THREE.Mesh(cg, capM); crown.scale.set(cx, crownH, cz); crown.position.set(c.x, base, c.z); grp.add(crown);
+  const button = new THREE.Mesh(new THREE.SphereGeometry(rx * 0.09, 10, 6), capM); button.position.set(c.x, base + crownH * 0.88, c.z); grp.add(button);
+  // panel seams and a bright logo patch on the front panel
+  const patch = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6, Math.PI / 2 - 0.26, 0.52, Math.PI * 0.27, Math.PI * 0.11), patchM);
+  patch.scale.set(cx * 1.01, crownH * 1.01, cz * 1.01); patch.position.copy(crown.position); grp.add(patch);
+  // curved visor: a strip from the crown's front edge out about seven centimetres, bowed down at the sides
+  const N = 18, L = rz * 0.85, vp = [], vi = [];
+  for (let k = 0; k <= N; k++) {
+    const t = -1.15 + 2.3 * k / N, sx = Math.sin(t), cs = Math.cos(t);
+    const ix = cx * sx, iz = cz * cs, ox = cx * 1.02 * sx, oz = cz * cs + L * Math.pow(Math.max(cs, 0), 0.8);
+    const droop = 0.35 * sx * sx * L;
+    vp.push(ix, -droop * 0.3, iz, ox, -droop - L * 0.12, oz);
+  }
+  for (let k = 0; k < N; k++) { const a0 = k * 2; vi.push(a0, a0 + 1, a0 + 2, a0 + 1, a0 + 3, a0 + 2); }
+  const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(vp, 3)); vg.setIndex(vi); vg.computeVertexNormals();
+  const visor = new THREE.Mesh(vg, brimM); visor.position.set(c.x, base + 0.002, c.z); grp.add(visor);
+  const v2 = new THREE.Mesh(vg, capM); v2.position.set(c.x, base + 0.008, c.z); grp.add(v2);
+  // wrap-around sunglasses: two mirrored blue lenses, a bridge and arms back to the ears
+  const lensM = new THREE.MeshPhysicalMaterial({ color: 0x18346e, metalness: 0.9, roughness: 0.06, clearcoat: 1, side: THREE.DoubleSide });
+  const frameM = new THREE.MeshPhysicalMaterial({ color: 0x0c0c0e, roughness: 0.35, clearcoat: 1 });
+  const gr = rx * 1.02, gz = eyeZ + 0.012 - gr, gh = Math.max(0.03, (top - eyeY) * 0.2), gy = eyeY + gh * 0.05;
+  const lensGeo = (t0, t1) => {
+    const g = new THREE.CylinderGeometry(gr, gr, gh, 14, 6, true, t0, t1 - t0), p = g.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      const th = Math.atan2(p.getX(k), p.getZ(k)), u = (th - t0) / (t1 - t0) * 2 - 1, y = p.getY(k) / gh * 2;
+      const hh = Math.sqrt(Math.max(0.05, 1 - Math.pow(Math.abs(u), 3))) * (y < 0 ? (0.85 + 0.15 * u * Math.sign(t0 + t1)) : 1);
+      p.setY(k, (y * hh * gh) / 2);
+    }
+    g.computeVertexNormals(); return g;
+  };
+  const lensL = new THREE.Mesh(lensGeo(0.07, 0.95), lensM), lensR = new THREE.Mesh(lensGeo(-0.95, -0.07), lensM);
+  for (const l of [lensL, lensR]) { l.position.set(c.x, gy, gz); grp.add(l); }
+  const topBar = new THREE.Mesh(new THREE.CylinderGeometry(gr * 1.004, gr * 1.004, gh * 0.16, 24, 1, true, -1.0, 2.0), frameM);
+  topBar.position.set(c.x, gy + gh * 0.45, gz); grp.add(topBar);
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.007, rz * 1.25), frameM);
+    arm.position.set(c.x + sx * gr * Math.sin(0.98), gy + gh * 0.3, gz + gr * Math.cos(0.98) - rz * 0.6); arm.rotation.y = -sx * 0.06; grp.add(arm);
+  }
+  for (const o of grp.children) o.castShadow = true;
+  bakeGroup(grp);
+  // re-express in the head bone's frame so it rides on the head
+  head.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(head.matrixWorld).invert();
+  for (const o of grp.children.slice()) { o.updateMatrix(); o.matrix.premultiply(inv); o.matrix.decompose(o.position, o.quaternion, o.scale); o.castShadow = true; head.add(o); }
+}
+
+export async function upgradeWorld(world, scene, ctx) {
+  const jobs = [];
+  const R = rng(9182);
+  const rr = (a, b) => a + R() * (b - a);
+
+  // ---- ground: photo-scanned textures blended by height, slope and tree cover ----
+  jobs.push((async () => {
+    const names = { tGrassD: 'grass_d', tGrassN: 'grass_n', tMossD: 'moss_d', tMossN: 'moss_n', tForD: 'forest_d', tForN: 'forest_n', tGravD: 'gravel_d', tGravN: 'gravel_n', tMudD: 'mud_d' };
+    const texs = await Promise.all(Object.entries(names).map(([k, f]) => loadTex('tex/' + f + '.webp', f.endsWith('_d')).then((t) => [k, t])));
+    if (texs.some(([, t]) => !t)) return;
+    for (const [k, t] of texs) world.splatU[k].value = t;
+    const mat = world.terrain.material;
+    mat.defines = Object.assign(mat.defines || {}, { RL_SPLAT: '' }, ctx.low ? { RL_SPLAT_LO: '' } : {});
+    mat.vertexColors = true; mat.needsUpdate = true;
+  })());
+
+  // ---- docks and cabins: weathered planks ----
+  jobs.push((async () => {
+    const [d, n] = await Promise.all([loadTex('tex/planks_d.webp'), loadTex('tex/planks_n.webp', false)]);
+    if (!d || !n) return;
+    // one shared material per surface; each part's plank repeat is baked into its UVs so the parts can merge
+    const deckM = patchUnderwater(new THREE.MeshStandardMaterial({ map: d, normalMap: n, roughness: 0.9, color: 0xd8c8b0, envMapIntensity: 0.5 }), { caustics: true });
+    const wallM = patchUnderwater(new THREE.MeshStandardMaterial({ map: d, normalMap: n, roughness: 0.9, color: 0x9a7a62, envMapIntensity: 0.5 }), { caustics: false });
+    for (const g of world.docks || []) {
+      g.traverse((o) => {
+        if (!o.isMesh || !o.geometry.parameters) return;
+        const p = o.geometry.parameters, isWall = o.material.color.getHex() === 0x6b4630;
+        if (o.geometry.type === 'ConeGeometry') return;
+        let rx = 1, ry = 1;
+        if (o.geometry.type === 'BoxGeometry') { rx = Math.max(1, Math.round(p.width / 1.6)); ry = Math.max(1, Math.round(Math.max(p.depth, p.height) / 2)); }
+        else { rx = 0.5; ry = Math.max(1, Math.round(p.height / 2)); }
+        const geo = o.geometry.clone(), uv = geo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * rx, uv.getY(k) * ry);
+        o.geometry = geo; o.material = isWall ? wallM : deckM;
+      });
+      const groups = []; g.traverse((o) => { if (o.isGroup || o === g) groups.push(o); });
+      for (const grp of groups) bakeGroup(grp);
+    }
+  })());
+
+  // ---- scanned rocks ----
+  jobs.push((async () => {
+    const gl = await loadGLB('rock_moss_set_01'); if (!gl) return;
+    const models = meshesOf(gl, { separate: true });
+    const lists = models.map(() => []);
+    world.rockList.forEach(([x, z, s], i) => {
+      const k = i % models.length, M = models[k];
+      const sc = s * 1.25 / M.radius;
+      lists[k].push([x, heightAt(x, z) - s * 0.25, z, sc, R() * 6.28, rr(-0.25, 0.25), rr(-0.25, 0.25)]);
+    });
+    models.forEach((M, k) => instanced(M, lists[k], scene, { env: 0.5, maxDist: 420 }));
+    world.rocks.visible = false;
+  })());
+
+  // ---- drowned timber, laydown logs and stumps ----
+  jobs.push((async () => {
+    const [trunk, stump] = await Promise.all([loadGLB('dead_tree_trunk'), loadGLB('tree_stump_01')]);
+    if (trunk) {
+      const T = meshesOf(trunk, { xUp: true })[0];
+      const tall = [], fallen = [];
+      for (const [x, by, z, h] of world.snagList) {
+        if (h > 2.2) tall.push([x, by - 0.3, z, (h + 0.5) / T.size.y * 0.75, R() * 6.28, rr(-0.08, 0.08), rr(-0.08, 0.08), 1 / 0.75]);
+      }
+      // laydown logs: the dead trunk lying from the bank out into the water
+      for (const L of world.logList) {
+        const a = new THREE.Vector3(L.x0, L.y0 - 0.15, L.z0), b = new THREE.Vector3(L.x1, L.y1 - 0.1, L.z1), dir = b.clone().sub(a);
+        const len = dir.length(); dir.normalize();
+        q4.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), R() * 6.28);
+        q4.multiply(spin);
+        const sc = len / T.size.y; m4.compose(a, q4, s3.set(sc * 0.6, sc, sc * 0.6)); fallen.push(m4.clone());
+      }
+      instanced(T, tall, scene, { env: 0.4 });
+      instanced(T, fallen, scene, { env: 0.4 });
+      world.logs.visible = false;
+      if (stump) {
+        const S = meshesOf(stump)[0];
+        const st = [];
+        for (const [x, by, z, h] of world.snagList) if (h <= 2.2) st.push([x, by - 0.2, z, Math.max(0.6, (h + 0.3) / S.size.y), R() * 6.28, 0, 0, 1.4]);
+        // stumps along the bank
+        let tries = 0;
+        while (st.length < world.snagList.length + 60 && tries++ < 2000) {
+          const th = R() * 6.283, e = rr(1, 30), [x, z] = bankXZ(th, e), y = heightAt(x, z);
+          if (y < 0.3) continue; st.push([x, y - 0.1, z, rr(0.7, 1.3), R() * 6.28, 0, 0, rr(0.7, 1.2)]);
+        }
+        instanced(S, st, scene, { env: 0.4, maxDist: 260, noRefl: true });
+      }
+      world.snags.visible = false;
+    }
+  })());
+
+  // ---- undergrowth: scanned shrubs and ferns on the banks ----
+  jobs.push((async () => {
+    const fern = await loadGLB('fern_02');
+    const place = (n, eMin, eMax, sMin, sMax) => {
+      const out = []; let tries = 0;
+      while (out.length < n && tries++ < n * 20) {
+        const th = R() * 6.283, e = eMin + Math.pow(R(), 1.5) * (eMax - eMin), [x, z] = bankXZ(th, e), y = heightAt(x, z);
+        if (y < 0.5 || fbm(x * 0.05, z * 0.05, 2, 71) < 0.35) continue;
+        out.push([x, y - 0.05, z, rr(sMin, sMax), R() * 6.28]);
+      }
+      return out;
+    };
+    if (fern) {
+      const Fs = meshesOf(fern, { separate: true });
+      Fs.forEach((F) => instanced(F, place(Math.round(500 * ctx.density), 1, 40, 0.7 / F.size.y, 1.3 / F.size.y), scene, { env: 0.35, side: THREE.DoubleSide, cast: false, maxDist: 110, noRefl: true }));
+    }
+  })());
+
+  // ---- forest: baked photo-scanned trees ----
+  jobs.push((async () => {
+    const T = await loadTrees();
+    const firs = ['fir0', 'fir1', 'fir2'].filter((k) => T[k]);
+    if (!firs.length) return;
+    const lists = firs.map(() => []);
+    // the photo trees are cheap, so thicken the forest beyond the drawn fallback
+    const all = world.treeList.slice(); let tries = 0;
+    while (all.length < world.treeList.length + 2600 * ctx.density && tries++ < 30000) {
+      const x = rr(-690, 690), z = rr(-690, 690), y = heightAt(x, z), e = bankDist(x, z);
+      if (y < 1.0 || e < 6) continue;
+      if (fbm(x * 0.02, z * 0.02, 2, 33) < 0.3 && e < 40) continue;
+      all.push([x, y, z, e]);
+    }
+    tries = 0; const band = all.length + 1500 * ctx.density;
+    while (all.length < band && tries++ < 20000) {
+      const th = R() * 6.283, e = 5 + Math.pow(R(), 1.6) * 45, [x, z] = bankXZ(th, e), y = heightAt(x, z);
+      if (y < 0.9) continue; all.push([x, y, z, e]);
+    }
+    all.forEach(([x, y, z, e], i) => {
+      const h = rr(13, 24) * (e < 25 ? rr(0.8, 1.05) : 1), t = rr(0.82, 1.08);
+      lists[i % firs.length].push([x, y - 0.4, z, h, R() * 6.28, t * rr(0.92, 1.05), t, t * rr(0.85, 1.0)]);
+    });
+    firs.forEach((k, i) => makeForest(scene, T[k], lists[i], { shadows: ctx.shadows, a2c: ctx.msaa, sunDir: ctx.sunDir, sunCol: ctx.sunCol }));
+    if (T.leafy0) {
+      const L = world.decList.map(([x, y, z]) => { const t = rr(0.8, 1.1); return [x, y - 0.3, z, rr(8, 14), R() * 6.28, t * rr(0.9, 1.1), t, t * rr(0.8, 1.0)]; });
+      makeForest(scene, T.leafy0, L, { shadows: ctx.shadows, a2c: ctx.msaa, sunDir: ctx.sunDir, sunCol: ctx.sunCol });
+    }
+    for (const m of world.trees) m.visible = false;
+    if (T.grass0) {
+      // photo-scanned wild grass on the banks, and the same grass as rushes standing in the shallows
+      const RG = rng(77), gl = []; let tries = 0;
+      while (gl.length < 26000 * ctx.density && tries++ < 160000) {
+        const th = RG() * 6.283, e = -1 + Math.pow(RG(), 2.0) * 60, [x, z] = bankXZ(th, e), y = heightAt(x, z);
+        if (y < 0.3 || (e > 12 && fbm(x * 0.04, z * 0.04, 2, 91) < 0.42)) continue;
+        const t = 1.25 + RG() * 0.4; gl.push([x, y - 0.06, z, 0.6 + RG() * 0.8, RG() * 6.28, t * (0.95 + RG() * 0.15), t, t * 0.85]);
+      }
+      makeForest(scene, T.grass0, gl, { far: ctx.low ? 70 : 130, sway: 0.03, upN: 0.6, sunDir: ctx.sunDir, sunCol: ctx.sunCol });
+      world.grass.visible = false;
+      if (world.reeds && world.reedList) {
+        const rl = world.reedList.map(([x, y, z]) => { const t = 1.1 + RG() * 0.3; return [x, y - 0.1, z, 1.3 + RG() * 0.9, RG() * 6.28, t, t * 1.02, t * 0.8]; });
+        makeForest(scene, T.grass0, rl, { far: ctx.low ? 110 : 220, sway: 0.02, upN: 0.5, sunDir: ctx.sunDir, sunCol: ctx.sunCol });
+        world.reeds.visible = false;
+      }
+    }
+  })());
+
+  // ---- angler: CC0 MakeHuman body with fitted clothes ----
+  jobs.push((async () => {
+    const gl = await loadGLB('angler'); if (!gl || !ctx.angler) { window.__anglerOK = false; return; }
+    const angler = ctx.angler, model = gl.scene;
+    const box = new THREE.Box3().setFromObject(model), h = box.max.y - box.min.y;
+    const sc = 1.78 / h; model.scale.setScalar(sc); model.position.y = -box.min.y * sc;
+    model.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = !/Eye|Iris|Cornea/.test(o.material.name) && o.material.name !== "Eyebrow"; o.receiveShadow = true; o.frustumCulled = false;
+        const m = o.material; m.envMapIntensity = 0.7;
+        if (m.name === 'Skin') { m.roughness = 0.58; }
+        else if (/Cloth/.test(m.name)) { m.roughness = Math.max(m.roughness, 0.85); }
+        if (/Hair|Eyebrow|Eyelash/.test(m.name)) { m.alphaTest = 0.4; m.transparent = false; m.side = THREE.DoubleSide; m.depthWrite = true; }
+      }
+    });
+    for (const c of angler.children.slice()) c.visible = false;
+    window.__anglerModel = model;
+    try { dressAngler(model); } catch (e) { console.warn('cap and glasses skipped', e); }
+    try { dressPFD(model); } catch (e) { console.warn('life jacket skipped', e); }
+    try { detailAngler(model); } catch (e) { console.warn('skin detail skipped', e); }
+    angler.add(model);
+    const B = (n) => model.getObjectByName(n);
+    const bones = ['upperarm_r', 'lowerarm_r', 'hand_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r'].reduce((o, n) => (o[n] = B(n), o), {});
+    const fingers = {};
+    for (const side of ['r', 'l']) for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const j of ['01', '02', '03']) { const n = `${f}_${j}_${side}`; const b = B(n); if (b) { bones[n] = b; } }
+    const rest = new Map(); for (const k in bones) if (bones[k]) rest.set(k, bones[k].quaternion.clone());
+    const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qp = new THREE.Quaternion(), va = new THREE.Vector3(), vb = new THREE.Vector3(), vt = new THREE.Vector3();
+    const aim = (bn, cn, dir) => {
+      const b = bones[bn], c = bones[cn]; if (!b || !c) return;
+      b.getWorldPosition(va); c.getWorldPosition(vb); vb.sub(va).normalize();
+      angler.getWorldQuaternion(qp); vt.copy(dir).normalize().applyQuaternion(qp);
+      qa.setFromUnitVectors(vb, vt);
+      b.getWorldQuaternion(qb); qb.premultiply(qa);
+      b.parent.getWorldQuaternion(qp); b.quaternion.copy(qp.invert().multiply(qb)); b.updateMatrixWorld(true);
+    };
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const qr = new THREE.Quaternion(), ax = new THREE.Vector3(), hd = new THREE.Vector3(), vc = new THREE.Vector3();
+    const rotW = (b, axis, ang) => { qr.setFromAxisAngle(axis, ang); b.getWorldQuaternion(qb); qb.premultiply(qr); b.parent.getWorldQuaternion(qp); b.quaternion.copy(qp.invert().multiply(qb)); b.updateMatrixWorld(true); };
+    const fist = (side, k) => {
+      const h = bones['hand_' + side], i1 = bones['index_01_' + side], p1 = bones['pinky_01_' + side], m1 = bones['middle_01_' + side]; if (!h || !i1 || !p1 || !m1) return;
+      i1.getWorldPosition(va); p1.getWorldPosition(vb); ax.copy(va).sub(vb).normalize();
+      h.getWorldPosition(vc); m1.getWorldPosition(hd); hd.sub(vc).normalize();
+      for (const f of ['index', 'middle', 'ring', 'pinky']) [1.0, 1.2, 0.8].forEach((a, j) => { const b = bones[`${f}_0${j + 1}_${side}`]; if (b) rotW(b, ax, a * k); });
+      const t1 = bones['thumb_01_' + side], t2 = bones['thumb_02_' + side]; if (t1) rotW(t1, hd, 0.5 * k); if (t2) rotW(t2, ax, 0.6 * k);
+    };
+    let curlSign = 1;
+    // grip: a point in the right palm the rod butt follows
+    const grip = new THREE.Object3D(); if (bones.hand_r) { bones.hand_r.add(grip); grip.position.set(0, 0.08 / sc, 0); }
+    angler.userData.handR = grip;
+    let raise = 0, fight = 0; const baseY = model.position.y;
+    // body motion: wind-up and follow-through on the cast, leaning back into a fish, and a little breathing at rest
+    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0;
+    const qAx = new THREE.Quaternion(), qPar = new THREE.Quaternion(), tAx = new THREE.Vector3();
+    const tilt = (bn, x, y, a) => {
+      const b = bones[bn]; if (!b || Math.abs(a) < 1e-4) return;
+      angler.getWorldQuaternion(qp); tAx.set(x, y, 0).applyQuaternion(qp);
+      b.parent.getWorldQuaternion(qPar); tAx.applyQuaternion(qPar.invert()).normalize();
+      b.quaternion.premultiply(qAx.setFromAxisAngle(tAx, a));
+    };
+    angler.userData.pose = (mode, power, dt) => {
+      const tr = mode === 'charge' ? 0.4 + power * 0.6 : 0, tf = mode === 'fight' ? 1 : mode === 'bite' ? 0.5 : 0;
+      raise += (tr - raise) * Math.min(1, dt * 10); fight += (tf - fight) * Math.min(1, dt * 4);
+      if (mode !== lastMode) { lastMode = mode; modeT = 0; } modeT += dt; clock += dt;
+      let tl = Math.sin(clock * 1.5) * 0.012, tt = 0;
+      if (mode === 'charge') { tl = -0.1 * power; tt = -0.32 * power; }
+      else if (mode === 'flight') { const k = Math.exp(-modeT * 2.2); tl = 0.2 * k + 0.04; tt = 0.18 * k; }
+      else if (mode === 'fight') { const tn = angler.userData.tension || 0; tl = -0.1 - tn * 0.2 + Math.sin(clock * 1.3) * 0.03; tt = Math.sin(clock * 0.7) * 0.06 - (angler.userData.rodSide || 0) * 0.28; }
+      else if (mode === 'bite') tl = -0.05;
+      else if (mode === 'drive') tl = 0.26 - sit * 0.2; // seated at the wheel he sits nearly upright
+      else if (mode === 'catch') tl = angler.userData.bigCatch ? 0.5 + Math.sin(clock * 0.9) * 0.03 : modeT < 0.75 ? 0.42 * (1 - modeT / 0.75) : 0.03;
+      else if (mode === 'retrieve') tl += 0.05;
+      const rk = angler.userData.releaseK || 0;
+      if (rk > 0.001) tl = tl * (1 - rk) + rk * (1.75 + Math.sin(clock * 1.1) * 0.03); // bent right over the gunwale to put a fish back
+      // a fish too big to lift: he drops to a knee-bend crouch and leans out over the side to hold it
+      kneel += ((mode === 'catch' && angler.userData.bigCatch ? 1 : 0) - kneel) * Math.min(1, dt * 3);
+      const deep = rk; // releasing: down on his knees, not just a crouch
+      sit += ((mode === 'drive' && !angler.userData.standToDrive ? 1 : 0) - sit) * Math.min(1, dt * 4); // driving: sat in the driver's seat
+      const jo = angler.userData.jolt || 0; if (jo > 0) { tl -= 0.28 * jo; angler.userData.jolt = Math.max(0, jo - dt * 3.5); }
+      const kk = Math.min(1, dt * (mode === 'flight' || jo > 0 ? 14 : 6)); lean += (tl - lean) * kk; twist += (tt - twist) * kk;
+      for (const [k, q] of rest) bones[k].quaternion.copy(q);
+      tilt('spine_01', 1, 0, lean * 0.35); tilt('spine_02', 1, 0, lean * 0.4); tilt('spine_03', 1, 0, lean * 0.25);
+      tilt('spine_02', 0, 1, twist * 0.5); tilt('spine_03', 0, 1, twist * 0.5);
+      tilt('neck_01', 1, 0, -lean * 0.5);
+      // head and eyes follow the lure, the fish, or the spot he's aiming at
+      const lk = angler.userData.look;
+      let ty = 0, tp = 0;
+      if (lk && bones.head) {
+        model.updateMatrixWorld(true); bones.head.getWorldPosition(va); vb.copy(lk).sub(va);
+        angler.getWorldQuaternion(qp); vb.applyQuaternion(qp.invert());
+        ty = Math.max(-0.75, Math.min(0.75, Math.atan2(vb.x, vb.z)));
+        tp = Math.max(-0.35, Math.min(0.6, Math.atan2(-vb.y, Math.hypot(vb.x, vb.z)) - lean * 0.3));
+      } else if (mode === 'drive') { ty = Math.sin(clock * 0.23) * 0.25; tp = 0.05; }
+      else { ty = Math.sin(clock * 0.31) * 0.2; tp = 0.15; }
+      // reactions: hangs his head after losing one, shakes it after a miss, hops and looks up after a big one
+      const rc = angler.userData.react; let shake = 0, hop = 0;
+      if (rc) {
+        rc.t += dt; const rt = rc.t / rc.dur, env = rt <= 0 ? 0 : Math.sin(Math.min(1, rt) * Math.PI);
+        if (rc.kind === 'lost') { tilt('spine_03', 1, 0, 0.22 * env); tp += 0.5 * env; shake = Math.sin(clock * 8) * 0.22 * env; }
+        else if (rc.kind === 'miss') { tp += 0.2 * env; shake = Math.sin(clock * 13) * 0.3 * env; }
+        else if (rc.kind === 'release') { tilt('spine_03', 1, 0, 0.35 * env); tilt('spine_02', 1, 0, 0.2 * env); tp += 0.45 * env; }
+        else if (rc.kind === 'cheer') { tp -= 0.4 * env; hop = Math.abs(Math.sin(rt * Math.PI * 3)) * 0.05 * env; }
+        if (rt >= 1) angler.userData.react = null;
+      }
+      model.position.y = baseY + hop - fight * 0.035 - kneel * 0.2 - deep * 0.66 - sit * (angler.userData.sitDrop ?? 0.38);
+      // shifting weight from foot to foot while he waits
+      const idle = mode === 'aim' || mode === 'drive' || (mode === 'retrieve' && fight < 0.1);
+      sway += ((idle ? Math.sin(clock * 0.45) * 0.022 : 0) - sway) * Math.min(1, dt * 2); model.position.x = sway;
+      if (idle) { tilt('spine_01', 0, 1, Math.sin(clock * 0.45) * 0.04); }
+      const hk = Math.min(1, dt * 5); headY += (ty - headY) * hk; headP += (tp - headP) * hk;
+      tilt('neck_01', 0, 1, headY * 0.45); tilt('head', 0, 1, headY * 0.55 + shake);
+      tilt('neck_01', 1, 0, headP * 0.4); tilt('head', 1, 0, headP * 0.6);
+      model.updateMatrixWorld(true);
+      // legs: relaxed stance, knees a touch bent
+      // fighting stance: feet wider, knees bent, sitting back into the pull
+      const wide = fight * 0.13 + kneel * 0.08 + deep * 0.1, bend = fight * (0.2 + (angler.userData.tension || 0) * 0.15) + kneel * 0.8 + deep * 2.8;
+      const Lp = (a, b) => V(a.x + (b.x - a.x) * sit, a.y + (b.y - a.y) * sit, a.z + (b.z - a.z) * sit);
+      // walking: legs swing in turn, the back leg's knee folds as it comes through
+      const wk = angler.userData.walkK || 0, ph = angler.userData.walkPh || 0;
+      if (wk > 0.01) { const sw = Math.sin(ph) * 0.5 * wk, fl = (c) => Math.max(0, c) * 0.7 * wk;
+        aim('thigh_l', 'calf_l', V(0.08, -1, 0.06 + sw)); aim('thigh_r', 'calf_r', V(-0.08, -1, 0.06 - sw));
+        aim('calf_l', 'foot_l', V(0.05, -1, -0.05 - fl(Math.cos(ph)))); aim('calf_r', 'foot_r', V(-0.05, -1, -0.05 - fl(-Math.cos(ph))));
+        model.position.y += Math.abs(Math.cos(ph)) * 0.025 * wk;
+      } else {
+      aim('thigh_l', 'calf_l', Lp(V(0.08 + wide, -1, 0.06 + bend), V(0.14, -0.3, 1))); aim('thigh_r', 'calf_r', Lp(V(-0.08 - wide, -1, 0.06 + bend), V(-0.14, -0.3, 1)));
+      aim('calf_l', 'foot_l', Lp(V(0.05 + wide * 0.3, -1, -0.05 - bend * 0.9), V(0.06, -1, 0.12))); aim('calf_r', 'foot_r', Lp(V(-0.05 - wide * 0.3, -1, -0.05 - bend * 0.9), V(-0.06, -1, 0.12)));
+      }
+      const up = fight * 0.55;
+      // follow-through: after the release the casting arm drives forward and down toward the target
+      const ft = mode === 'flight' ? Math.exp(-modeT * 2.6) * (angler.userData.castKind === 'pitch' ? 0.4 : 1) : 0;
+      aim('upperarm_r', 'lowerarm_r', V(-0.28 - raise * 0.2 + ft * 0.08, -0.85 + raise * 0.75 + up * 0.3 + ft * 0.35, 0.42 + raise * 0.1 + ft * 0.5));
+      const sn = angler.userData.snap || 0; if (sn > 0) angler.userData.snap = Math.max(0, sn - dt * 5);
+      aim('lowerarm_r', 'hand_r', V(-0.02, -0.05 + raise * 1.2 + up + ft * 0.1 - Math.sin(sn * Math.PI) * 0.7, 1 - raise * 0.5 + ft * 0.3));
+      aim('upperarm_l', 'lowerarm_l', V(0.22, -0.88 + up * 0.3, 0.42));
+      aim('lowerarm_l', 'hand_l', V(-0.5, 0.02 + up, 0.86));
+      fist('r', curlSign);
+    };
+    // two-bone IK: put the left hand on the rod above the reel
+    const S = new THREE.Vector3(), E = new THREE.Vector3(), H = new THREE.Vector3(), T = new THREE.Vector3(), pole = new THREE.Vector3(), dir = new THREE.Vector3();
+    const armIK = (sd, target, px, py, pz, k = curlSign) => {
+      const u = bones['upperarm_' + sd], l = bones['lowerarm_' + sd], h = bones['hand_' + sd]; if (!u || !l || !h) return;
+      u.getWorldPosition(S); l.getWorldPosition(E); h.getWorldPosition(H);
+      const L1 = S.distanceTo(E), L2 = E.distanceTo(H);
+      T.copy(target); dir.copy(T).sub(S); let d = dir.length(); d = Math.min(Math.max(d, 0.05), (L1 + L2) * 0.999); dir.normalize();
+      angler.getWorldQuaternion(qp); pole.set(px, py, pz).applyQuaternion(qp);
+      pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+      const a = Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))));
+      const upDir = dir.clone().multiplyScalar(Math.cos(a)).addScaledVector(pole, Math.sin(a));
+      const inv = qp.clone().invert();
+      aim('upperarm_' + sd, 'lowerarm_' + sd, upDir.applyQuaternion(inv));
+      l.getWorldPosition(E); aim('lowerarm_' + sd, 'hand_' + sd, T.clone().sub(E).applyQuaternion(inv));
+      if (k) fist(sd, k);
+    };
+    angler.userData.leftHand = (target) => armIK('l', target, 0.45, -0.9, -0.1);
+    // a foot on the trolling motor pedal: two-bone leg IK with the knee pointing forward
+    angler.userData.footOn = (sd, target, k = 1) => {
+      const u = bones['thigh_' + sd], l = bones['calf_' + sd], h = bones['foot_' + sd]; if (!u || !l || !h || k <= 0.01) return;
+      model.updateMatrixWorld(true); u.getWorldPosition(S); l.getWorldPosition(E); h.getWorldPosition(H);
+      const L1 = S.distanceTo(E), L2 = E.distanceTo(H);
+      T.copy(H).lerp(target, k); dir.copy(T).sub(S); let d = dir.length(); d = Math.min(Math.max(d, 0.1), (L1 + L2) * 0.995); dir.normalize();
+      angler.getWorldQuaternion(qp); pole.set(sd === 'l' ? 0.1 : -0.1, 0.2, 1).applyQuaternion(qp); pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+      const a = Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))));
+      const kneeDir = dir.clone().multiplyScalar(Math.cos(a)).addScaledVector(pole, Math.sin(a)), inv = qp.clone().invert();
+      aim('thigh_' + sd, 'calf_' + sd, kneeDir.applyQuaternion(inv)); l.getWorldPosition(E); aim('calf_' + sd, 'foot_' + sd, T.clone().sub(E).applyQuaternion(inv));
+    };
+    // both hands on the wheel while he drives
+    angler.userData.driveHands = (l, r) => { armIK('l', l, 0.5, -0.8, -0.2, 0.9); armIK('r', r, -0.5, -0.8, -0.2, 0.9); };
+    // hero shot: right hand lips the fish, left hand cradles its belly
+    angler.userData.holdFish = (mouth, belly) => { armIK('r', mouth, -0.5, -0.9, -0.2, 0); armIK('l', belly, 0.6, -0.8, -0.3, 0.55); };
+    angler.userData.pose('aim', 0, 1);
+    window.__anglerOK = true;
+  })().catch((e) => {
+    // setup failed after the swap: put the backup figure back so he's never invisible, and say why on the title screen
+    window.__anglerOK = false; window.__anglerErr = 'setup: ' + ((e && e.message) || e);
+    const m = window.__anglerModel, a = ctx.angler;
+    if (m && a) { a.remove(m); for (const c of a.children) c.visible = true; }
+    throw e;
+  }));
+
+  await Promise.all(jobs.map((j) => j.catch((e) => console.warn('upgrade step failed', e))));
+  // chunk every large instanced set and register distance limits
+  const big = [];
+  scene.traverse((o) => { if (o.isInstancedMesh && (o.count > 60 || (o.userData.maxDist && o.count > 1)) && o.visible) big.push(o); });
+  world.lod = [];
+  for (const im of big) for (const m of splitInstanced(im)) {
+    if (m.userData.maxDist) world.lod.push(m);
+    if (m.userData.noRefl) (world.noRefl = world.noRefl || []).push(m);
+  }
+}

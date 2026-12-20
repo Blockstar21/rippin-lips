@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Rippin' Lips</title>
+<meta name="claude:search" content="Rippin' Lips is a playable 3D bass fishing game in the browser. Drive a bass boat around a forested lake, read the fish finder and map, cast lures, watch fish follow from an underwater lure cam, set the hook and fight them on a tension meter. Works with keyboard and mouse, touchscreen, or a Bluetooth game controller, with a tournament mode and free fishing.">
+<link rel="icon" type="image/png" sizes="48x48" href="assets/brand/favicon-48.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/brand/icon-192.png">
+<link rel="apple-touch-icon" href="assets/brand/icon-180.png">
+<link rel="manifest" href="assets/brand/manifest.webmanifest">
+<meta name="theme-color" content="#06211f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f3efe2;--water:#0d3b3f;--deep:#06211f;--acc:#ff6a1a;--chart:#d8ff3a;--panel:rgba(6,24,22,.72)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#06211f;color:var(--ink);font:600 15px/1.35 Barlow,system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;pointer-events:none;z-index:2}
+.panel{background:var(--panel);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px;backdrop-filter:blur(4px)}
+#tl{top:10px;left:10px}
+#tl b{font-size:20px;letter-spacing:.5px}
+#tl small{display:block;opacity:.8;font-weight:500}
+#tr{top:10px;right:10px;text-align:right}
+#mpBoard{top:118px;right:10px;width:220px;font-size:13px}
+#mpBoard .row{display:flex;justify-content:space-between;margin-bottom:4px}
+#mpBoardTime{color:var(--chart)}
+table.board{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
+table.board td{padding:3px 4px;border-bottom:1px solid rgba(255,255,255,.08)}
+table.board tr.you td{color:var(--chart);font-weight:700}
+#mpBoard table.board{font-size:12px}
+body.touch #mpBoard{top:auto;bottom:auto;top:96px;right:8px;width:170px}
+#online{margin-top:10px}
+[hidden]{display:none!important}
+#mp .card,#acct .card{background:rgba(5,22,20,.97)}
+#online small{display:block;opacity:.85;margin-top:4px}
+.fld{display:block;text-align:left;margin:8px 0;font-size:14px}
+.fld input,.fld select{display:block;width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.35);color:var(--ink);font:600 17px Barlow,sans-serif;-webkit-user-select:text;user-select:text}
+.err{color:#ff8a6a;min-height:1.2em;margin:6px 0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+.stats b{display:block;font-size:20px;color:var(--chart)}
+.stats small{opacity:.8;font-weight:500}
+#well{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
+#well span{min-width:44px;padding:2px 4px;border-radius:5px;background:rgba(255,255,255,.08);font-size:13px;text-align:center}
+#well span.f{background:rgba(216,255,58,.18);color:var(--chart)}
+#total{font:22px 'Alfa Slab One',serif;color:var(--chart)}
+#bl{left:10px;bottom:10px;display:flex;gap:8px;align-items:flex-end}
+#sonarWrap,#mapWrap{padding:6px}
+#sonar{width:200px;height:120px;display:block;border-radius:6px}
+#map{width:150px;height:150px;display:block;border-radius:6px}
+#sonarWrap div{display:flex;justify-content:space-between;font-size:12px;margin-top:3px}
+#bigmap{position:fixed;inset:0;z-index:5;display:none;place-items:center;background:rgba(0,0,0,.55);pointer-events:auto}
+#bigmap .x{position:absolute;top:max(14px,env(safe-area-inset-top));right:14px;margin:0;padding:10px 18px}
+#bigmap .hint{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));left:0;right:0;text-align:center;font-size:14px;opacity:.85;text-shadow:0 1px 3px #000}
+#wpHud{top:62px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 12px;font-size:16px;color:#ffd23a}
+#wpArrow{display:inline-block;font-style:normal;font-size:20px;transition:transform .15s linear}
+#bigmap canvas{width:min(86vmin,640px);height:min(86vmin,640px);border-radius:12px;border:2px solid rgba(255,255,255,.2)}
+#br{right:10px;bottom:10px;text-align:right}
+#lureName{font-size:17px}
+#reelSpd{display:flex;gap:3px;justify-content:flex-end;margin-top:4px}
+#reelSpd i{width:14px;height:8px;border-radius:2px;background:rgba(255,255,255,.15)}
+#reelSpd i.on{background:var(--chart)}
+#prompt{left:50%;bottom:31%;transform:translateX(-50%);font:22px 'Alfa Slab One',serif;text-shadow:0 2px 8px #000;text-align:center;white-space:nowrap}
+#prompt.hot{color:var(--acc);animation:pulse .35s infinite alternate}
+@keyframes pulse{to{transform:translateX(-50%) scale(1.12)}}
+#toast{top:16%;left:50%;transform:translateX(-50%);font:18px Barlow;font-weight:700;padding:6px 14px;border-radius:20px;background:rgba(0,0,0,.55);opacity:0;transition:opacity .3s;white-space:nowrap}
+#toast.on{opacity:1}
+#power{left:50%;bottom:12%;transform:translateX(-50%);width:min(340px,70vw);height:16px;border-radius:8px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.3);display:none;overflow:hidden}
+#power div{height:100%;width:0;background:linear-gradient(90deg,#3bd16f,var(--chart),var(--acc))}
+#fight{left:50%;bottom:9%;transform:translateX(-50%);width:min(420px,84vw);display:none}
+.bar{position:relative;height:18px;border-radius:9px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.3);overflow:hidden;margin-top:4px}
+.bar>div{height:100%;width:0}
+#tens>div{background:linear-gradient(90deg,#3bd16f 0%,var(--chart) 55%,var(--acc) 80%,#ff2020 100%)}
+#tens.danger{box-shadow:0 0 10px 2px rgba(255,40,30,.85);animation:tdanger .25s infinite alternate}
+@keyframes tdanger{to{box-shadow:0 0 18px 5px rgba(255,40,30,.95)}}
+@media (prefers-reduced-motion:reduce){#tens.danger{animation:none}}
+#dragMark{position:absolute;top:0;bottom:0;width:3px;background:#fff;box-shadow:0 0 4px #000}
+#stam>div{background:#5fb9ff}
+#fight .row{display:flex;justify-content:space-between;font-size:13px;text-shadow:0 1px 3px #000}
+#rodSide{text-align:center;font-size:13px;margin-top:3px;text-shadow:0 1px 3px #000}
+.screen{position:fixed;inset:0;z-index:10;display:none;place-items:center;pointer-events:auto;padding:16px;overflow:auto}
+.screen.on{display:grid}
+.card{background:rgba(5,22,20,.9);border:1px solid rgba(255,255,255,.15);border-radius:16px;padding:22px;max-width:560px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+#menu{background:linear-gradient(180deg,rgba(0,0,0,.05),rgba(3,20,18,.75))}
+#menu h1{font:clamp(44px,9vw,86px)/1 'Alfa Slab One',serif;margin:0;color:var(--chart);text-shadow:0 4px 0 #0b3a2c,0 10px 30px rgba(0,0,0,.6)}
+#menu h1.logo{line-height:0;margin:-6px auto 0}
+#menu h1.logo img{width:auto;height:min(300px,34vh,62vw);aspect-ratio:1;border-radius:22%;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,.55));animation:logoIn .7s cubic-bezier(.2,1.3,.4,1) both}
+@keyframes logoIn{from{opacity:0;transform:scale(.8) rotate(-4deg)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#menu h1.logo img{animation:none}}
+#menu p{font-size:17px;max-width:520px;margin:14px auto 22px;text-shadow:0 1px 4px #000}
+.mwrap{text-align:center}
+#waterType{display:inline-flex;margin-top:14px;background:rgba(3,20,18,.7);border-radius:12px;padding:4px;border:1px solid rgba(255,255,255,.18)}
+#waterType button{margin:0;padding:8px 18px;min-height:38px;font-size:15px}
+#lakePick{display:flex;align-items:center;justify-content:center;gap:6px;margin:8px auto 0;max-width:520px;background:rgba(3,20,18,.7);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:6px}
+#lakePick>div{flex:1;min-width:0}
+#lakePick b{display:block;font:20px 'Alfa Slab One',serif;color:var(--chart)}
+#lakePick small{display:block;font-weight:500;font-size:14px;opacity:.9}
+#lakePick button{margin:0;padding:10px 14px}
+button{font:700 17px Barlow,sans-serif;color:#06211f;background:var(--chart);border:0;border-radius:10px;padding:12px 22px;min-height:44px;cursor:pointer;margin:5px}
+button.alt{background:rgba(255,255,255,.12);color:var(--ink)}
+button:focus-visible,button.sel{outline:3px solid var(--acc);outline-offset:2px}
+h2{font:28px/1.1 'Alfa Slab One',serif;margin:0 0 10px;color:var(--chart)}
+.wrow{animation:wrow .4s both}
+@keyframes wrow{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.bigTag{font:700 11px Barlow,sans-serif;background:var(--chart);color:#06211f;border-radius:99px;padding:2px 8px;margin-left:6px;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){.wrow{animation:none}}
+#catchCard{background:none}
+#catchCard .card{position:absolute;bottom:4%;left:50%;transform:translateX(-50%);text-align:center;max-width:440px}
+#cW{font:44px 'Alfa Slab One',serif;color:var(--chart);text-shadow:0 3px 0 rgba(0,0,0,.35)}
+#cSp{font:22px 'Alfa Slab One',serif;letter-spacing:.3px}
+#cL{opacity:.85}
+#cNote{min-height:20px;color:#ffd08a}
+#cTag{display:inline-block;font:700 13px Barlow,sans-serif;padding:3px 12px;border-radius:99px;margin-bottom:6px;background:rgba(255,255,255,.12)}
+#cTag:empty{display:none}
+#cTag.q1{background:#2d6a4f;color:#e9fff2}#cTag.q2{background:#d8ff3a;color:#06211f}#cTag.q3{background:#ff6a1a;color:#fff}
+#catchCard.on .card{animation:cpop .45s cubic-bezier(.2,1.4,.4,1) both}
+#catchCard.on #cW{animation:cpop .5s .12s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes cpop{from{transform:translateX(-50%) scale(.6);opacity:0}to{transform:translateX(-50%) scale(1);opacity:1}}
+#catchCard.on #cW{animation-name:cpopw}
+@keyframes cpopw{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){#catchCard.on .card,#catchCard.on #cW{animation:none}}
+#tackle .card{background:rgba(5,22,20,.97)}
+#tackle .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:10px 0}
+.lure{background:rgba(255,255,255,.07);color:var(--ink);font-size:15px;border:2px solid transparent;border-radius:10px;padding:8px;cursor:pointer;text-align:left;margin:0;min-height:0}
+.lure.sel{border-color:var(--chart)}
+.lure b{display:block}
+.lure small{display:block;color:#cfd8cf;font-weight:500;font-size:13px;margin-top:2px}
+.lure small.cn{color:var(--chart);font-weight:700}
+.sw{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sw i{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.3)}
+.sw i.sel{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
+.opt{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.opt button{padding:8px 12px;font-size:15px;min-height:40px;margin:0}
+#help ul{padding-left:18px;margin:6px 0;font-weight:500}
+#help li{margin:3px 0}
+#help h3{margin:12px 0 4px;color:#ffd08a}
+#results table{width:100%;border-collapse:collapse;margin:8px 0}
+#results td{padding:4px;border-bottom:1px solid rgba(255,255,255,.1)}
+#pad{top:52px;left:50%;transform:translateX(-50%);font-size:12px;opacity:.85;display:none}
+#touch{position:fixed;inset:0;z-index:3;pointer-events:none;display:none}
+#touch.on{display:block}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.35);color:#fff;font:700 13px Barlow;display:grid;place-items:center;text-align:center;touch-action:none}
+.tb.on{background:rgba(216,255,58,.45)}
+#tMain{width:96px;height:96px;right:18px;bottom:110px;font-size:16px}
+#tTw{width:64px;height:64px;right:124px;bottom:96px}
+#tHook{width:64px;height:64px;right:104px;bottom:176px}
+#tCam{width:48px;height:48px;right:18px;bottom:218px}
+#tLure{width:48px;height:48px;right:72px;bottom:250px}
+#tMode{width:48px;height:48px;right:126px;bottom:252px}
+#tMap{width:48px;height:48px;right:180px;bottom:250px}
+#tMenu{width:40px;height:40px;left:50%;top:8px;transform:translateX(-50%)}
+#stick{position:absolute;left:24px;bottom:180px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.25);pointer-events:auto;touch-action:none}
+#knob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(255,255,255,.35)}
+#rspd{position:absolute;right:18px;bottom:24px;display:flex;gap:6px;pointer-events:auto}
+#rspd .tb{position:static;width:42px;height:42px;border-radius:10px;font-size:20px}
+@media (max-width:700px){#sonar{width:150px;height:90px}#map{width:100px;height:100px}#tl b{font-size:16px}#well span{min-width:34px;font-size:11px}#prompt{font-size:17px}}
+@media (prefers-reduced-motion:reduce){#prompt.hot{animation:none}}
+body.touch #bl{bottom:auto;top:92px;flex-direction:column;align-items:flex-start;gap:6px}
+body.touch #sonar{width:130px;height:78px}
+body.touch #map{width:84px;height:84px}
+body.touch #sonarWrap div{font-size:11px}
+body.touch #br{display:none}
+body.touch #fight{width:min(380px,46vw);bottom:8px}
+body.touch #power{bottom:8px;width:min(300px,44vw)}
+body.touch #prompt{bottom:auto;top:30%;font-size:18px}
+body.touch #tMain{width:92px;height:92px;right:16px;bottom:62px}
+body.touch #tTw{right:118px;bottom:34px}
+body.touch #tHook{right:112px;bottom:112px}
+body.touch #tCam{right:16px;bottom:164px}
+body.touch #tLure{right:70px;bottom:194px}
+body.touch #tMode{right:126px;bottom:190px}
+body.touch #tMap{right:auto;left:calc(50% + 28px);top:8px;bottom:auto;width:40px;height:40px;font-size:11px}
+body.touch #tMenu{transform:none;left:calc(50% - 20px)}
+body.touch #stick{left:18px;bottom:18px}
+#troll{display:none;position:absolute;width:100px;height:100px;border-radius:50%;background:rgba(80,200,255,.10);border:2px solid rgba(120,210,255,.45);pointer-events:auto;touch-action:none}
+#troll span{position:absolute;left:0;right:0;bottom:-18px;text-align:center;font:700 11px Barlow;color:#bfe8ff;text-shadow:0 1px 3px #000}
+#tknob{position:absolute;left:50%;top:50%;width:42px;height:42px;margin:-21px 0 0 -21px;border-radius:50%;background:rgba(150,220,255,.45)}
+body.touch.fishing #troll{display:block;left:33px;bottom:176px}
+#tRecast{display:none;width:54px;height:54px;font-size:11px;line-height:1.1}
+body.touch.retrieving #tLure{display:none}
+body.touch.retrieving #tRecast{display:grid;right:70px;bottom:194px;border-color:rgba(255,190,90,.7)}
+@media (max-height:500px){body.touch.fishing #troll{left:162px;bottom:96px;width:92px;height:92px}}
+body.touch #rspd{bottom:8px;right:16px}
+body.touch #rspd .tb{width:40px;height:40px}
+@media (max-height:500px){body.touch #tl small:nth-of-type(1){display:none}body.touch #bl{top:70px}}
+body.touch #help .kb{display:none}
+body.inmenu .hud,body.inmenu #touch{display:none!important}
+#pStats{text-align:left;margin:0 0 12px;font-size:14px;line-height:1.45}#pStats .row{display:flex;gap:10px;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08);padding:3px 0}#pStats .big{display:flex;gap:14px;justify-content:center;margin:2px 0 10px}#pStats .big b{display:block;font-size:20px}#pStats .big span{font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.06em}#pStats h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;opacity:.7;margin:10px 0 4px}
+#stand{color:#ffd27a}#stand:empty{display:none}#resStand{margin:6px 0 12px;font-size:14px;text-align:left}#resStand .row{display:flex;justify-content:space-between;padding:3px 6px;border-bottom:1px solid rgba(255,255,255,.08)}#resStand .me{background:rgba(255,210,122,.16);border-radius:6px;font-weight:600}
+.tkTip{margin:2px 0 0;color:#cfe6d0;font-size:14px}
+.lure .fit{float:right;display:inline-flex;gap:3px;margin:4px 0 0 6px}
+.lure .fit u{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);display:block}
+.lure .fit.f1 u:nth-child(1),.lure .fit.f2 u:nth-child(-n+2),.lure .fit.f3 u{background:var(--chart)}
+.sw i.tf{box-shadow:0 0 0 2px rgba(255,255,255,.55)}
+.sw i.tf.sel{box-shadow:0 0 0 2px var(--chart)}
+#cFight{color:#cfe0d2;font-size:14px;margin-top:4px}
+#cStand{color:var(--chart);font-weight:700;font-size:15px;margin-top:4px}
+#forecast{display:flex;flex-direction:column;gap:2px;margin:4px auto 10px;padding:8px 12px;max-width:420px;border-radius:10px;background:rgba(5,22,20,.55);font-size:14px;color:#d8e6da}
+#forecast b{color:var(--chart);font-size:15px}
+#forecast:empty{display:none}
+#sonarWrap{position:relative}
+#sonScale{position:absolute;top:6px;right:9px;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;font:600 10px/1 system-ui,sans-serif;color:rgba(220,235,255,.75);text-align:right;text-shadow:0 1px 2px #000}
+#sonScale i{font-style:normal}
+#resCareer{font-size:13px;opacity:.85;margin:6px 0 0}
+#resCareer:empty{display:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div class="hud panel" id="tl"><b id="clock">6:00 AM</b><small id="wx">Sunny · Wind 4 mph · 71°F</small><small id="modeLbl">Driving</small><small id="stand"></small></div>
+<div class="hud panel" id="tr"><small>Livewell</small><div id="well"></div><div id="total">0 lb 0 oz</div></div>
+<div class="hud" id="pad">Controller connected</div>
+<div class="hud" id="bl">
+  <div class="panel" id="sonarWrap"><canvas id="sonar" width="200" height="120"></canvas><span id="sonScale"><i>0</i><i></i><i></i></span><div><span id="depthTxt">Depth 0.0 ft</span><span id="spdTxt">0 mph</span></div></div>
+  <div class="panel" id="mapWrap"><canvas id="map" width="300" height="300"></canvas></div>
+</div>
+<div class="hud panel" id="br"><small>Lure</small><div id="lureName">—</div><small id="lureInfo"></small><div id="reelSpd"></div></div>
+<div class="hud" id="prompt"></div>
+<div class="hud" id="toast"></div>
+<div class="hud panel" id="mpBoard" hidden><div class="row"><b>Live standings</b><span id="mpBoardTime"></span></div><table id="mpBoardT" class="board"></table></div>
+<div class="hud panel" id="wpHud"><i id="wpArrow">&#10148;</i><span id="wpDist"></span></div>
+<div class="hud" id="power"><div></div></div>
+<div class="hud" id="fight">
+  <div class="row"><span>Line tension</span><span id="tensTxt">0 / 12 lb</span></div>
+  <div class="bar" id="tens"><div></div><span id="dragMark"></span></div>
+  <div class="row" style="margin-top:6px"><span>Fish energy</span><span id="lineTxt">Line out 0 ft · Drag 7 lb</span></div>
+  <div class="bar" id="stam"><div></div></div>
+  <div id="rodSide"></div>
+</div>
+<div id="bigmap"><canvas id="bigmapC" width="640" height="640"></canvas><button class="x" id="bMapClose">Close ✕</button><div class="hint">Tap the lake to drop a waypoint. Tap it again to clear it. Tap outside the map to close.</div></div>
+
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="troll"><div id="tknob"></div><span>MOTOR</span></div>
+  <div class="tb" id="tMain">CAST</div>
+  <div class="tb" id="tTw">TWITCH</div>
+  <div class="tb" id="tHook">HOOK</div>
+  <div class="tb" id="tCam">CAM</div>
+  <div class="tb" id="tLure">LURE</div>
+  <div class="tb" id="tRecast">RE&#8209;CAST</div>
+  <div class="tb" id="tMode">BOAT</div>
+  <div class="tb" id="tMap">MAP</div>
+  <div class="tb" id="tMenu">II</div>
+  <div id="rspd"><div class="tb" id="tSlow">−</div><div class="tb" id="tFast">+</div></div>
+</div>
+
+<div class="screen on" id="menu"><div class="mwrap">
+  <h1 class="logo"><img src="assets/brand/logo-768.webp" alt="Rippin' Lips" width="768" height="768" decoding="async" fetchpriority="high"></h1>
+  <div id="waterType"><button id="bFresh">Freshwater</button><button id="bSalt">Saltwater</button></div>
+  <div id="lakePick"><button class="alt" id="bLakePrev" aria-label="Previous location">&#9664;</button><div><b id="lakeName"></b><small id="lakeBlurb"></small></div><button class="alt" id="bLakeNext" aria-label="Next location">&#9654;</button></div>
+  <p id="menuTag">Nine species, a fish finder, and a five-fish limit. Find the structure, pick the right bait, and don't horse 'em.</p>
+  <div id="forecast"></div>
+  <button id="bTour">Tournament day</button><button id="bFree" class="alt">Free fishing</button><button id="bHelp" class="alt">How to play</button>
+  <div id="online" hidden>
+    <div id="onlineOn" hidden><button id="bOnline">Online tournament</button><button id="bAcct" class="alt">Sign in</button><small id="acctLbl"></small></div>
+    <small id="onlineOff" hidden>Online tournaments and accounts work on the public game site.</small>
+  </div>
+  <p id="best" style="font-size:14px;opacity:.8"></p>
+  <p id="ver" style="font-size:12px;opacity:.55;margin:2px 0 0">Update 76</p>
+</div></div>
+
+<div class="screen" id="help"><div class="card">
+  <h2>How to play</h2>
+  <p style="margin:0;font-weight:500">Drive to cover the fish finder and map say holds fish, stop, cast, and work your bait. Fish follow before they bite, so watch the lure cam. When one hits, give him a split second to turn with it, then set the hook hard. Too early pulls it away, and a long line soaks up the hookset. Then keep line tension in the green while it tires. On a stubborn fish, pull back to pump him up, then reel down fast on the slack, and expect one last surge when he sees the boat. With jerkbaits, poppers and other pause baits, two to four quick twitches and then a pause works best. If a fish follows your bait to the boat, keep reeling and sweep the rod side to side to figure-8 it. Wind matters too: the arrow by the wind speed shows which way it blows, and casting into it cuts your distance. Sometimes a fish only nips at the bait or blows up on a topwater and misses. Keep it coming and he will often hit again, but set the hook on a nip and you pull it away from him. A worn-out fish rolls on its side at the top, so that is the time to bring him in. Watch for swirls and baitfish busting at the top, because each one is a real fish that just fed and is ready to eat for a little while. In a tournament, the corner panel shows your place against 9 rival anglers, and the pause screen shows your day so far. The tackle box dots show which baits suit today, and a ring marks the colors that fit the light. Thunderstorm days are rare: the bass feed hard, but watch for lightning. The fish finder chirps when a good fish passes under the boat, and its scale shows the depth range. Running the big motor over shallow fish spooks them, so shut down early and ease in on the trolling motor. Fish bite best when the water is in the low 70s, and the shallows warm a few degrees on a sunny afternoon. Tournaments pay the top five, from $5,000 for a win, and your career record shows on the title screen. Tap cast again while the lure is in the air to thumb the spool and drop it soft, because a big splash right on top of fish scares them.</p>
+  <div class="kb"><h3>Keyboard and mouse</h3><ul>
+    <li>Drive: W/S throttle, A/D steer, F to stop and fish</li>
+    <li>Aim: A/D or drag the mouse. Hold Space or left mouse to wind up, release to cast</li>
+    <li>Retrieve: hold Space or left mouse to reel, scroll or 1–5 for reel speed, Shift or right-click to twitch</li>
+    <li>Set the hook: pull back the moment you see "Set the hook". Press S or the down arrow, flick the mouse down, or use E or right-click</li>
+    <li>Fight: reel when tension is low, stop when it's red, A/D to steer the rod against the fish's run, [ and ] for drag</li>
+    <li>C camera, L tackle box, Tab map, G back to driving, arrow keys trolling motor, X reel straight in to recast, Esc pause</li></ul></div>
+  <h3>Controller (Xbox / PlayStation / Bluetooth)</h3><ul>
+    <li>Left stick: steer and aim. While you work a lure it is the rod: the rod follows it, and a quick flick of it (or a quick pull back on the right stick) twitches the lure</li>
+    <li>A: cast (hold) and reel (hold). X: twitch. Pull either stick back, or press B or RB, to set the hook. RT throttle, LT reverse</li>
+    <li>Catch card: A picks the highlighted button, X keeps the fish, Y lets it go</li>
+    <li>Menus: d-pad or left stick moves the highlight, A selects, B goes back</li>
+    <li>D-pad up/down: reel speed, left/right: drag. Y: camera. LB: tackle box. View: map. Menu: pause. Right stick: trolling motor. LT: reel straight in to recast. Click either stick: drive / fish</li></ul>
+  <p id="padTest" style="font-size:12px;opacity:.7;margin:4px 0 0"></p>
+  <h3>Touch</h3><ul>
+    <li>Stick steers and aims. Hold the big button to cast and reel. The blue MOTOR stick runs the trolling motor while you fish. RE-CAST brings your lure straight back. Swipe down anywhere, or pull the MOTOR stick down, to set the hook. TWITCH, HOOK, CAM, LURE, BOAT and MAP do what they say. − and + change reel speed</li></ul>
+  <button id="bHelpClose">Got it</button>
+</div></div>
+
+<div class="screen" id="pause"><div class="card" style="text-align:center">
+  <h2>Paused</h2>
+  <div id="pStats"></div>
+  <button id="bResume">Resume</button><button id="bPHelp" class="alt">How to play</button><button id="bQual" class="alt">Graphics: High</button><button id="bQuit" class="alt">Main menu</button>
+</div></div>
+
+<div class="screen" id="acct"><div class="card">
+  <h2>Angler account</h2>
+  <div id="acctIn">
+    <p style="margin-top:0">Sign in to save your stats and fish online tournaments. New here? Pick a name and password, then tap Create account.</p>
+    <label class="fld">Angler name<input id="acctUser" maxlength="16" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+    <label class="fld">Password<input id="acctPass" type="password" maxlength="64" autocomplete="current-password"></label>
+    <p id="acctErr" class="err"></p>
+    <button id="bSignIn">Sign in</button><button id="bSignUp" class="alt">Create account</button>
+  </div>
+  <div id="acctOut" hidden>
+    <h3 id="acctName" style="margin:0 0 8px;color:var(--chart)"></h3>
+    <div id="acctStats" class="stats"></div>
+    <table id="acctBests" style="width:100%;margin:10px 0"></table>
+    <button id="bSignOut" class="alt">Sign out</button>
+  </div>
+  <button id="bAcctClose" class="alt">Close</button>
+</div></div>
+
+<div class="screen" id="mp"><div class="card">
+  <div id="mpStart">
+    <h2>Online tournament</h2>
+    <p style="margin-top:0">Host one and send your friends the code, or type a friend's code to join. Everyone fishes the same water at the same time, and the best five fish win.</p>
+    <h3>Host</h3>
+    <label class="fld">Water<select id="mpLake"></select></label>
+    <label class="fld">Length<select id="mpMin"><option value="10">10 minutes</option><option value="15" selected>15 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option></select></label>
+    <button id="bMpHost">Host tournament</button>
+    <h3>Join</h3>
+    <label class="fld">Code<input id="mpJoinCode" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" style="text-transform:uppercase;letter-spacing:4px"></label>
+    <button id="bMpJoin">Join</button>
+    <p id="mpErr" class="err"></p>
+    <button id="bMpClose" class="alt">Close</button>
+  </div>
+  <div id="mpLobby" hidden style="text-align:center">
+    <h2 style="margin-bottom:4px">Tournament code</h2>
+    <div id="mpCode" style="font:44px 'Alfa Slab One',serif;color:var(--chart);letter-spacing:6px"></div>
+    <p id="mpInfo"></p>
+    <h3 id="mpCount"></h3>
+    <table id="mpPlayers" class="board"></table>
+    <button id="bMpShare">Invite friends</button><button id="bMpLeave" class="alt">Leave</button>
+  </div>
+</div></div>
+
+<div class="screen" id="tackle"><div class="card" style="max-width:720px">
+  <h2>Tackle box</h2>
+  <p id="tkTip" class="tkTip"></p>
+  <div class="grid" id="lureGrid"></div>
+  <div class="opt"><span>Line</span><span id="lineOpts"></span></div>
+  <button id="bTackleClose">Tie it on</button>
+</div></div>
+
+<div class="screen" id="catchCard"><div class="card">
+  <div id="cTag"></div>
+  <div id="cSp">Largemouth Bass</div>
+  <div id="cW">0 lb 0 oz</div>
+  <div id="cL">0 in</div>
+  <div id="cNote"></div>
+  <div id="cFight"></div>
+  <div id="cStand"></div>
+  <button id="bKeep">Keep (K)</button><button id="bRel" class="alt">Release (R)</button>
+</div></div>
+
+<div class="screen" id="results"><div class="card" style="text-align:center">
+  <h2>Weigh-in</h2>
+  <table id="resT"></table>
+  <div id="resTotal" style="font:34px 'Alfa Slab One',serif;color:var(--chart)"></div>
+  <p id="resNote"></p>
+  <div id="resStand"></div>
+  <p id="resCareer"></p>
+  <div id="resMp" hidden><h3 id="resMpPlace" style="color:var(--chart)"></h3><table id="resMpT" class="board"></table></div>
+  <button id="bAgain">Fish another day</button><button id="bMenu2" class="alt">Main menu</button>
+</div></div>
+
+<!-- each game update bumps v so phones never run a mix of old and new files -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./js/assets.js":"./js/assets.js?v=76","./js/audio.js":"./js/audio.js?v=76","./js/fish.js":"./js/fish.js?v=76","./js/gear.js":"./js/gear.js?v=76","./js/impostor.js":"./js/impostor.js?v=76","./js/lakes.js":"./js/lakes.js?v=76","./js/life.js":"./js/life.js?v=76","./js/online.js":"./js/online.js?v=76","./js/upgrade.js":"./js/upgrade.js?v=76","./js/world.js":"./js/world.js?v=76"}}</script>
+<script type="module" src="js/main.js?v=76"></script>
+</body>
+</html>
