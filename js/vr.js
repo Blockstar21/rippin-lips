@@ -69,7 +69,9 @@ function makeHand(side) {
 
 export function createVR(o) {
   const { renderer, scene, boat, LAKE } = o;
-  const V = { active: false, supported: false, session: null, yawOff: 0, toastT: 0, toastMsg: '', pointing: false };
+  const V = { active: false, supported: false, session: null, yawOff: 0, toastT: 0, toastMsg: '', pointing: false, seated: false };
+  try { V.seated = localStorage.getItem('rl_vrseated') === '1'; } catch (e) { }
+  V.setSeated = (on) => { V.seated = on; try { localStorage.setItem('rl_vrseated', on ? '1' : '0'); } catch (e) { } };
   renderer.xr.setReferenceSpaceType('local-floor');
   // the rig: a dolly that rides the boat (heading only, so the view doesn't rock), with the headset camera on it
   const dolly = new THREE.Group(); dolly.name = 'vrRig'; scene.add(dolly);
@@ -122,11 +124,13 @@ export function createVR(o) {
   V.enter = async () => {
     if (V.session) return;
     try {
+      try { renderer.xr.setFramebufferScaleFactor(o.fbScale ? o.fbScale() : 1); } catch (e) { }
       const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
       V.session = session;
       try { renderer.xr.setFoveation(1); } catch (e) { }
       await renderer.xr.setSession(session);
       V.active = true; V.yawOff = 0;
+      session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible' && o.onHidden) o.onHidden(); });
       session.addEventListener('end', () => { V.active = false; V.session = null; main.mesh.visible = false; toastP.mesh.visible = false; dot.visible = false; if (o.onExit) o.onExit(); });
       if (o.onEnter) o.onEnter();
     } catch (e) {
@@ -146,6 +150,7 @@ export function createVR(o) {
   V.poll = (dt, G, rodTip) => {
     clock += dt;
     const R = hand('right'), Lh = hand('left'), ev = new Set();
+    V.noCtlT = R || Lh ? 0 : (V.noCtlT || 0) + dt; if (V.noCtlT > 3 && V.noCtlT - dt <= 3) V.toast('Pick up your Touch controllers to fish. Hand tracking alone is not supported yet.', 5);
     const pr = (C, i) => { if (!C) return false; const now = btn(C, i), was = !!C.prev[i]; return now && !was; };
     // rod tip speed for gestures: the overhead cast, twitches and the hookset
     if (rodTip) {
@@ -186,7 +191,7 @@ export function createVR(o) {
       if (!rTrig) {
         let best = null; for (const h of tip.hist) if (!best || h.v.length() > best.length()) best = h.v;
         const sp = best ? best.length() : 0;
-        G.power = Math.max(0.12, Math.min(1, (sp - 1.5) / 11));
+        G.power = Math.max(0.12, Math.min(1, (sp - 3) / 22)); // a 2 m rod tip moves fast: an easy flick lobs it, a full overhead whip sends it
         if (best && sp > 1.5) { const hv = best.clone(); hv.y = 0; if (hv.lengthSq() > 0.2) G.aimYaw = Math.atan2(hv.x, hv.z); }
         G.aimWobble = 0;
       }
@@ -206,6 +211,7 @@ export function createVR(o) {
     if (pr(Lh, 4)) ev.add('vrLure');
     if (pr(Lh, 5)) ev.add('pause');
     if (pr(R, 3)) ev.add('recast');
+    if (pr(Lh, 3)) ev.add('vrCam');
     // pointing at panels
     V.click = false;
     if (main.mesh.visible && R) {
@@ -228,6 +234,7 @@ export function createVR(o) {
     const drive = G.mode === 'drive';
     const spot = drive ? (LAKE.salt ? new V3(0.53, 0.37, -1.25) : new V3(0.55, 0.37, -1.45)) : new V3(0, 0.37, 1.85);
     boat.updateMatrixWorld(true);
+    if (V.seated) spot.y += 0.45; // playing sitting down: lift you to standing eye height
     const p = boat.localToWorld(spot); dolly.position.lerp(p, dolly.userData.init ? Math.min(1, dt * 12) : 1); dolly.userData.init = true;
     if (drive !== V.wasDrive) { dolly.position.copy(p); V.wasDrive = drive; }
     dolly.rotation.set(0, B.heading + Math.PI + V.yawOff, 0);
@@ -238,7 +245,7 @@ export function createVR(o) {
     vig.material.opacity += ((mv * 0.85 + (V.turnFlash > 0 ? 0.5 : 0)) - vig.material.opacity) * Math.min(1, dt * 6);
     vig.visible = vig.material.opacity > 0.01;
     // left-hand rod controls show only while fishing; right hand shows when the rod is put away
-    const R = hand('right'); if (R && R.hand) R.hand.visible = !info.rodVisible;
+    const R = hand('right'); if (R && R.hand) R.hand.visible = true; // the glove wraps the rod handle
     // wrist display on the left hand
     const Lh = hand('left');
     if (Lh) {
@@ -264,7 +271,17 @@ export function createVR(o) {
     base.copy(R.g.getWorldPosition(new V3())).addScaledVector(dir, -0.06);
     return true;
   };
+  // turn the boat's bow to wherever you're facing now
+  V.recenter = () => { const e = new THREE.Euler().setFromQuaternion(head.quaternion, 'YXZ'); V.yawOff -= e.y; };
   V.leftHandPos = () => { const Lh = hand('left'); return Lh ? Lh.g.getWorldPosition(new V3()) : null; };
+  // a hand's grip button, its position, and a buzz in that controller
+  V.grip = (side) => { const C = hand(side); if (!C) return null; return { down: btn(C, 1) || val(C, 1) > 0.6, pos: C.g.getWorldPosition(new V3()) }; };
+  V.pulse = (side, k = 0.6, ms = 60) => {
+    for (const C of ctl) if (C.gp && (!side || C.side === side)) { const h = C.gp.hapticActuators && C.gp.hapticActuators[0]; try { if (h && h.pulse) h.pulse(Math.min(1, k), ms); } catch (e) { } }
+  };
+  // hang something on the left hand (the lure cam screen sits above the wrist display)
+  V.attachLeft = (obj) => { const Lh = hand('left'); if (Lh && obj.parent !== Lh.g) Lh.g.add(obj); return !!Lh; };
+  V.setHandVisible = (side, on) => { const C = hand(side); if (C && C.hand) C.hand.visible = on; };
   // the main game's camera follows the headset, so distance checks, fog and sound still work
   V.syncCamera = (camera) => {
     const xc = renderer.xr.getCamera();

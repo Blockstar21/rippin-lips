@@ -9,7 +9,10 @@ import { SkyBlend, setSkyRes, assetStatus } from './assets.js';
 import { upgradeWorld } from './upgrade.js';
 import { buildRod } from './gear.js';
 import { createVR } from './vr.js';
-let VR = null, vrDt = 1 / 72; // set up near the end; used by input, toasts and the camera
+let VR = null, vrDt = 1 / 72, vrTackle = null;
+// VR smoothness: if the headset starts dropping frames, shed shadows, then distant detail, then small effects
+const vrPerf = { stage: 0, lod: 1, acc: 0, n: 0, t: 0, warm: 3, saved: 0 };
+try { vrPerf.saved = +(localStorage.getItem('rl_vrperf') || 0); } catch (e) { } // set up near the end; used by input, toasts and the camera
 import { makeBirds, makeDragonflies, makeBaitfish, makeTurtles, makeHeron } from './life.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -1171,6 +1174,7 @@ function readPad() {
   return out;
 }
 function rumble(ms, strong = 0.6, weak = 0.4) {
+  if (VR && VR.active) VR.pulse('right', Math.max(strong, weak), ms);
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const p of pads) if (p && p.vibrationActuator && p.vibrationActuator.playEffect) { p.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => { }); }
   if (G.input === 'touch' && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) { }
@@ -1241,7 +1245,8 @@ function pollInput() {
       const rb = new V3(), rd = new V3();
       if (VR.rodPose(rb, rd)) { const ld = G.hooked.pos.clone().sub(rb).setY(0).normalize(); rd.y = 0; rd.normalize(); const a = Math.atan2(ld.x * rd.z - ld.z * rd.x, ld.dot(rd)); steer += clamp(-a / 0.7, -1, 1); }
     }
-    if (ev.has('vrLure')) { if (L.state === 'rod' && G.mode !== 'drive') { G.lure = (G.lure + 1) % LURES.length; tieLure(); toast('Tied on: ' + LURES[G.lure].name, 1.6); } else toast('Reel in first'); }
+    if (ev.has('vrCam')) { vrCam.on = !vrCam.on; toast(vrCam.on ? 'Lure cam on your wrist' : 'Lure cam off', 1.4); }
+    if (ev.has('vrLure')) { if (vrTackle) vrTackle = null; else if (L.state === 'rod' && G.mode !== 'drive') vrTackle = { page: 0 }; else toast('Reel in first'); }
   }
   if (G.mode === 'drive') { steer += tx; thr += ty; }
   if (G.mode === 'bite' && ev.has('twitch')) ev.add('hook');
@@ -2342,7 +2347,7 @@ function updateCamera(dt) {
 
 // ---------- sonar + map ----------
 const sonar = $('sonar'), sctx = sonar.getContext('2d');
-const sonarTex = new THREE.CanvasTexture(sonar); sonarTex.colorSpace = THREE.SRGBColorSpace; boat.userData.screen.material.map = sonarTex; boat.userData.screen.material.needsUpdate = true;
+const sonarTex = new THREE.CanvasTexture(sonar); sonarTex.colorSpace = THREE.SRGBColorSpace; boat.userData.screen.material.map = sonarTex; boat.userData.screen.material.needsUpdate = true; if (boat.userData.bowScreen) { boat.userData.bowScreen.material.map = sonarTex; boat.userData.bowScreen.material.needsUpdate = true; }
 let sonarT = 0;
 let sonarScaleKey = '', fishAlarmT = 0;
 function updateSonar(dt) {
@@ -2745,33 +2750,123 @@ function vrWrist() {
 }
 function vrPanels() {
   const m = G.mode;
-  if (m === 'menu') VR.showPanel('menu', { title: "Rippin' Lips VR", lines: [LAKE.name, 'Rod in your right hand. Swing and let go of the trigger to cast. Left stick: trolling motor. Right stick: turn. B: drive or fish. X: change lure. Y: pause.'], buttons: [{ id: 'tour', label: 'Tournament day', primary: true }, { id: 'free', label: 'Free fishing' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'tour') $('bTour').click(); else if (id === 'free') $('bFree').click(); else VR.exit(); });
-  else if (m === 'paused') VR.showPanel('pause', { title: 'Paused', lines: [clockStr(G.clock) + ' · ' + LAKE.name], buttons: [{ id: 'resume', label: 'Resume', primary: true }, { id: 'menu', label: 'Main menu' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'resume') resume(); else if (id === 'menu') $('bQuit').click(); else { resume(); VR.exit(); } });
-  else if (m === 'catch' && G.hooked) { const f = G.hooked; VR.showPanel('catch' + G.log.length, { title: f.sp.name, lines: [lbOz(f.weight) + ' · ' + f.len.toFixed(1) + ' in', $('cNote').textContent || '', 'A keeps him, B lets him go'], buttons: [{ id: 'keep', label: 'Keep', primary: true }, { id: 'rel', label: 'Release' }] }, (id) => { if (G.mode !== 'catch') return; if (id === 'keep') finishCatch(true); else finishCatch(false); }); }
+  if (m === 'menu') VR.showPanel('menu', { title: "Rippin' Lips VR", lines: [LAKE.name, 'Rod in your right hand. Swing and let go of the trigger to cast. Left stick: trolling motor. Right stick: turn. B: drive or fish. X: tackle box. Y: pause. Left stick click: lure cam.'], buttons: [{ id: 'tour', label: 'Tournament day', primary: true }, { id: 'free', label: 'Free fishing' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'tour') $('bTour').click(); else if (id === 'free') $('bFree').click(); else VR.exit(); });
+  else if (m === 'paused') VR.showPanel('pause', { title: 'Paused', lines: [clockStr(G.clock) + ' · ' + LAKE.name], buttons: [{ id: 'resume', label: 'Resume', primary: true }, { id: 'center', label: 'Face the bow' }, { id: 'seat', label: VR.seated ? 'Play standing' : 'Play seated' }, { id: 'menu', label: 'Main menu' }, { id: 'exit', label: 'Exit VR' }] }, (id) => { if (id === 'resume') resume(); else if (id === 'center') { VR.recenter(); resume(); } else if (id === 'seat') { VR.setSeated(!VR.seated); } else if (id === 'menu') $('bQuit').click(); else { resume(); VR.exit(); } });
+  else if (m === 'catch' && G.hooked && !vrc.held && vrc.t < 6) VR.showPanel(null);
+  else if (m === 'catch' && G.hooked) { const f = G.hooked; VR.showPanel('catch' + G.log.length, { title: f.sp.name, lines: [lbOz(f.weight) + ' · ' + f.len.toFixed(1) + ' in', $('cNote').textContent || '', vrc.held ? 'A keeps him. Let go over the water to release him.' : 'A keeps him, B lets him go'], buttons: [{ id: 'keep', label: 'Keep', primary: true }, { id: 'rel', label: 'Release' }] }, (id) => { if (G.mode !== 'catch') return; if (id === 'keep') finishCatch(true); else finishCatch(false); }); }
   else if (m === 'results') VR.showPanel('results', { title: 'Weigh-in', lines: [$('resTotal').textContent || '', $('resNote').textContent || ''], buttons: [{ id: 'again', label: 'Fish another day', primary: true }, { id: 'menu', label: 'Main menu' }] }, (id) => { if (id === 'again') $('bAgain').click(); else $('bMenu2').click(); });
   else if (m === 'tackle') { closeTackle(); VR.showPanel(null); }
+  else if (vrTackle && (m === 'aim' || m === 'drive')) {
+    const per = 6, pages = Math.ceil(LURES.length / per), pg = vrTackle.page % pages, list = LURES.slice(pg * per, pg * per + per);
+    const fit = (() => { try { return tackleFit(); } catch (e) { return null; } })();
+    const btns = list.map((lu, k) => { const i = pg * per + k; return { id: 'l' + i, label: (i === G.lure ? '✓ ' : '') + lu.name + (fit && fit.stars[i] === 3 ? ' ●' : ''), primary: i === G.lure }; });
+    if (pages > 1) btns.push({ id: 'more', label: 'More lures' }); btns.push({ id: 'close', label: 'Close' });
+    VR.showPanel('tackle', { title: 'Tackle box', lines: ['● = good pick for today'], buttons: btns }, (id) => {
+      if (id === 'close') vrTackle = null; else if (id === 'more') vrTackle.page++;
+      else { const i = +id.slice(1); G.lure = i; tieLure(); toast('Tied on: ' + LURES[i].name, 1.6); vrTackle = null; }
+    });
+  }
   else VR.showPanel(null);
   if (VR_HINTS[m] && !vrHinted[m]) { vrHinted[m] = true; VR.toast(VR_HINTS[m], 5); }
 }
+// landing in VR: the fish lies at the side of the boat until you reach down and squeeze the left grip on its lip;
+// then it hangs from your hand. Let go of it out over the water to release it, or press A / Keep to put it in the livewell.
+const vrc = { f: null, held: false, side: 1, t: 0, wasDown: false };
+function vrCatch(dt) {
+  const f = G.hooked; if (!f) return;
+  if (vrc.f !== f) { vrc.f = f; vrc.held = false; vrc.t = 0; const lp = boat.worldToLocal(f.pos.clone()); vrc.side = lp.x >= 0 ? 1 : -1; VR.toast('Reach down and squeeze the left grip to lip him.', 4); }
+  vrc.t += dt; const t = U.uTime.value, g = VR.grip('left');
+  const fwd = (yaw, pitch) => new V3(Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  if (!vrc.held) {
+    // tired out at the side of the boat, finning at the top
+    const spot = boat.localToWorld(new V3(vrc.side * 1.3, 0, 1.75)); spot.y = waveHeight(spot.x, spot.z, t) - 0.02;
+    if (vrc.t < 0.6) f.pos.lerp(spot, Math.min(1, dt * 6)); else f.pos.copy(spot);
+    f.yaw = B.heading + Math.PI + Math.sin(t * 1.3) * 0.12; f.pitch = Math.sin(t * 2.1) * 0.05; f.roll = Math.sin(t * 3) * 0.15;
+    const mouth = f.pos.clone().addScaledVector(fwd(f.yaw, f.pitch), f.lm * 0.42);
+    if (g && g.down && !vrc.wasDown && g.pos.distanceTo(mouth) < 0.32 + f.lm * 0.1) { vrc.held = true; VR.pulse('left', 0.8, 120); sfx.splash(0.25); splash(f.pos, 0.3 + f.lm * 0.3, false); VR.setHandVisible('left', true); }
+    else if (g && g.down && !vrc.wasDown) VR.toast('Get your hand closer to his mouth.', 1.5);
+  } else if (g) {
+    // hanging from your hand by the lip, kicking now and then
+    const kick = Math.max(0, Math.sin(t * 1.7)) ** 6;
+    f.pitch = -1.3 + Math.sin(t * 9) * 0.12 * kick; f.yaw = B.heading + VR.yawOff + Math.sin(t * 0.8) * 0.4; f.roll = Math.sin(t * 14) * 0.3 * kick;
+    f.pos.copy(g.pos).addScaledVector(fwd(f.yaw, f.pitch), -f.lm * 0.42);
+    if (kick > 0.6 && Math.random() < 0.1) VR.pulse('left', 0.35, 40);
+    if (!g.down) {
+      const lp = boat.worldToLocal(g.pos.clone()), wy = waveHeight(g.pos.x, g.pos.z, t);
+      if (Math.abs(lp.x) > 0.95 || g.pos.y < wy + 0.25) { vrc.held = false; finishCatch(false); }
+      else { vrc.held = false; VR.toast('Let go of him out over the water to release him, or press A to keep him.', 3); }
+    }
+  }
+  if (vrc.held && G.mode === 'catch' && G.hooked) { f.syncMesh(); f.mesh.visible = true; } else if (G.hooked) { f.syncMesh(); f.mesh.visible = true; }
+  vrc.wasDown = !!(g && g.down);
+}
+function vrApplyPerf(stage) {
+  vrPerf.stage = stage;
+  sun.castShadow = Q.shadows && stage < 1;
+  vrPerf.lod = stage >= 2 ? 0.55 : 1;
+  for (const o of [shafts, motes, birds && birds.mesh, dflies && dflies.mesh, flies && flies.p]) if (o) o.userData.vrHide = stage >= 3;
+  try { localStorage.setItem('rl_vrperf', String(stage)); } catch (e) { }
+}
+function vrGovern(raw) {
+  if (raw > 0.25) return; vrPerf.warm -= raw; if (vrPerf.warm > 0) return;
+  vrPerf.acc += raw; vrPerf.n++; vrPerf.t += raw; if (vrPerf.t < 2) return;
+  const avg = vrPerf.acc / vrPerf.n; vrPerf.acc = vrPerf.n = vrPerf.t = 0;
+  const target = 1 / ((VR.session && VR.session.frameRate) || 72);
+  if (avg > target * 1.25 && vrPerf.stage < 3) { vrApplyPerf(vrPerf.stage + 1); vrPerf.warm = 2; }
+}
+// lure cam on your left wrist: a little screen showing the underwater view behind the lure (or the fish once he's on)
+const vrCam = { rt: null, cam: new THREE.PerspectiveCamera(65, 1.6, 0.05, 120), mesh: null, on: true, n: 0 };
+function vrLureCam() {
+  if (!vrCam.mesh) {
+    vrCam.rt = new THREE.WebGLRenderTarget(320, 200, { type: THREE.HalfFloatType });
+    vrCam.mesh = new THREE.Group();
+    const bez = new THREE.Mesh(new RoundedBoxGeometryLite(0.215, 0.14, 0.01), new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.5 })); vrCam.mesh.add(bez);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.125), new THREE.MeshBasicMaterial({ map: vrCam.rt.texture, toneMapped: true, fog: false })); scr.position.z = 0.0055; vrCam.mesh.add(scr);
+    vrCam.mesh.position.set(0, 0.1, 0.02); vrCam.mesh.rotation.set(-Math.PI / 2 + 0.75, 0, 0);
+  }
+  VR.attachLeft(vrCam.mesh);
+  const show = vrCam.on && (G.mode === 'retrieve' || G.mode === 'bite' || G.mode === 'fight') && L.state === 'water' && vrPerf.stage < 2;
+  vrCam.mesh.visible = show; if (!show || vrCam.n++ % 3) return;
+  const t = U.uTime.value, target = G.mode === 'fight' && G.hooked ? G.hooked.pos : L.pos;
+  const tb = new V3(rodTip.x - target.x, 0, rodTip.z - target.z); if (tb.lengthSq() < 1e-6) tb.set(0, 0, 1); tb.normalize();
+  const side = new V3(tb.z, 0, -tb.x), back = G.mode === 'fight' && G.hooked ? 1.3 + G.hooked.lm * 2 : 0.95;
+  const c = vrCam.cam; c.position.copy(target).addScaledVector(tb, back).addScaledVector(side, 0.25).addScaledVector(UP, 0.18);
+  c.position.y = Math.max(Math.min(c.position.y, waveHeight(c.position.x, c.position.z, t) - 0.25), heightAt(c.position.x, c.position.z) + 0.15);
+  c.lookAt(target.clone().addScaledVector(tb, -0.5)); c.updateMatrixWorld();
+  const pf = scene.fog, pb = scene.background, ps = world.sky.visible, pe = scene.environment, pa = U.uAbove.value, pv = vrCam.mesh.visible, xe = renderer.xr.enabled;
+  scene.fog = fogUnder; scene.background = fogUnder.color; world.sky.visible = false; scene.environment = null; U.uAbove.value = 0.25; vrCam.mesh.visible = false;
+  renderer.xr.enabled = false;
+  try { renderer.setRenderTarget(vrCam.rt); renderer.clear(); renderer.render(scene, c); } finally { renderer.setRenderTarget(null); renderer.xr.enabled = xe; }
+  scene.fog = pf; scene.background = pb; world.sky.visible = ps; scene.environment = pe; U.uAbove.value = pa; vrCam.mesh.visible = pv;
+}
+function RoundedBoxGeometryLite(w, h, d) { const sh = new THREE.Shape(), r = 0.012, x = w / 2 - r, y = h / 2 - r; sh.absarc(x, y, r, 0, Math.PI / 2); sh.absarc(-x, y, r, Math.PI / 2, Math.PI); sh.absarc(-x, -y, r, Math.PI, Math.PI * 1.5); sh.absarc(x, -y, r, Math.PI * 1.5, Math.PI * 2); const g = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false }); g.translate(0, 0, -d / 2); return g; }
 function xrFrame(fixedDt) {
   const now = performance.now(), dt = typeof fixedDt === 'number' ? fixedDt : Math.min(0.05, Math.max(0.001, (now - xrLast) / 1000)); xrLast = now; vrDt = dt;
+  if (typeof fixedDt !== 'number') vrGovern(dt);
   if (Q.shadows) { renderer.shadowMap.autoUpdate = false; if (xrFrameNo % 3 === 0) renderer.shadowMap.needsUpdate = true; }
   xrFrameNo++;
   step(dt);
   angler.visible = false; // you are the fisherman
+  if (G.mode === 'catch') vrCatch(dt); else vrc.f = null;
+  if (G.mode === 'fight' && G.F) { vrc.buzz = (vrc.buzz || 0) - dt; if (vrc.buzz <= 0) { vrc.buzz = 0.09; const tn = clamp(G.F.Td / Math.max(1, G.drag), 0, 1.4); if (tn > 0.15) VR.pulse('right', 0.15 + tn * 0.45, 70); } }
+  else if (G.mode === 'bite' && !vrc.bitBuzz) { vrc.bitBuzz = true; VR.pulse('right', 0.9, 160); } else if (G.mode !== 'bite') vrc.bitBuzz = false;
   VR.update(dt, G, B, { rodVisible: rod.root.visible, wrist: vrWrist() });
   vrPanels();
   const xe = renderer.xr.enabled; renderer.xr.enabled = false; try { updateEnvMap(); } finally { renderer.xr.enabled = xe; }
   world.waterU.uUseRefl.value = 0;
+  try { vrLureCam(); } catch (e) { vrCam.on = false; console.warn('lure cam off', e); }
+  const hid = []; for (const o of [shafts, motes, birds && birds.mesh, dflies && dflies.mesh, flies && flies.p]) if (o && o.userData.vrHide && o.visible) { o.visible = false; hid.push(o); }
   renderer.render(scene, VR.head);
+  for (const o of hid) o.visible = true;
   VR.syncCamera(camera);
 }
 function setupVR() {
   VR = createVR({
-    renderer, scene, boat, LAKE,
+    renderer, scene, boat, LAKE, fbScale: () => (vrPerf.saved >= 3 ? 0.8 : 1),
     onSupport: (ok) => { for (const id of ['bVR', 'bPVR']) { const b = $(id); if (b) b.hidden = !ok; } },
-    onEnter: () => { angler.visible = false; vrHinted = {}; xrLast = performance.now(); renderer.setAnimationLoop(xrFrame); G.input = 'vr'; for (const id of ['help', 'pause', 'catchCard', 'tackle']) show(id, false); if (G.mode === 'paused') resume(); },
-    onExit: () => { renderer.setAnimationLoop(null); angler.visible = true; G.input = 'kb'; camInit = false; last = performance.now(); resize(); requestAnimationFrame(frame); if (G.mode === 'catch') show('catchCard', true); },
+    onEnter: () => { vrApplyPerf(Math.min(2, vrPerf.saved)); vrPerf.warm = 4; angler.visible = false; vrHinted = {}; xrLast = performance.now(); renderer.setAnimationLoop(xrFrame); G.input = 'vr'; for (const id of ['help', 'pause', 'catchCard', 'tackle']) show(id, false); if (G.mode === 'paused') resume(); },
+    onExit: () => { sun.castShadow = Q.shadows; renderer.setAnimationLoop(null); angler.visible = true; G.input = 'kb'; camInit = false; last = performance.now(); resize(); requestAnimationFrame(frame); if (G.mode === 'catch') show('catchCard', true); },
+    onHidden: () => { if (G.mode !== 'menu' && G.mode !== 'paused' && G.mode !== 'results') pause(); },
     onError: (e) => { toast(/Security|NotAllowed|permission|feature/i.test(String(e && (e.name + e.message))) ? 'VR is blocked inside this page. Open the game at its own web address to play in VR.' : "Couldn't start VR: " + ((e && e.message) || 'unknown error'), 4.5); },
   });
   for (const id of ['bVR', 'bPVR']) { const b = $(id); if (b) b.onclick = () => { sfx.init(); VR.enter(); }; }
@@ -2894,7 +2989,7 @@ function step(dt) {
     }
     rain.geometry.attributes.position.needsUpdate = true;
   }
-  if (world.lod) { const cp = camera.position; for (const m of world.lod) { const bs = m.boundingSphere; m.visible = !bs || bs.center.distanceTo(cp) - bs.radius < m.userData.maxDist; } }
+  if (world.lod) { const cp = camera.position, lf = VR && VR.active ? vrPerf.lod : 1; for (const m of world.lod) { const bs = m.boundingSphere; m.visible = !bs || bs.center.distanceTo(cp) - bs.radius < m.userData.maxDist * lf; } }
   updateSplashes(dt);
   updateBubbles(dt);
   updateMist(dt);

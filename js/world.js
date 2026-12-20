@@ -1463,6 +1463,18 @@ export function buildBoat() {
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.18), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
   screen.position.set(0.55, 1.13, -0.38); screen.rotation.set(-0.55, Math.PI, 0); screen.translateZ(0.027); boat.add(screen);
   const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.015, 8, 24), seatM); wheel.position.set(0.5, 1.15, -0.55); wheel.rotation.x = -0.7; boat.add(wheel);
+  // bow graph: a second fish finder on a swivel mount by the trolling motor, angled up at the angler on the front deck
+  const bowScreen = (() => {
+    const g = new THREE.Group(); g.position.set(-0.32, 0.37, 2.42); boat.add(g);
+    const dark = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.45, metalness: 0.3 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.03, 20), dark); base.position.y = 0.015; g.add(base);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 12), dark); arm.position.y = 0.14; g.add(arm);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 10), dark); ball.position.y = 0.26; g.add(ball);
+    const head = new THREE.Group(); head.position.y = 0.3; head.rotation.set(0.5, -0.55, 0, 'YXZ'); g.add(head); // screen tilted up and turned toward the deck
+    const bz = new THREE.Mesh(new RoundedBoxGeometry(0.27, 0.18, 0.045, 3, 0.018), dark); head.add(bz);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.235, 0.14), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); scr.position.z = -0.0235; scr.rotation.y = Math.PI; head.add(scr);
+    return scr;
+  })();
   // the starboard livewell: a hinged lid over a well of water, opened when a keeper goes in
   {
     const W = 0.21, D = 0.25, cx = 0.66, cz = -2.2, r = 0.04;
@@ -1833,6 +1845,6 @@ export function buildBoat() {
     // tiny parts (lights, bolts, cleats) add a shadow pass each for no visible shadow
     if (o.isMesh && !angler.children.includes(o) && o.geometry && (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 < 100) o.castShadow = false;
   });
-  boat.userData = { angler, motor, handR, screen, props, wheel, navLights, pedal, well: boat.userData.well };
+  boat.userData = { angler, motor, handR, screen, bowScreen, props, wheel, navLights, pedal, well: boat.userData.well };
   return boat;
 }
