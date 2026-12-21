@@ -3026,7 +3026,7 @@ function step(dt) {
     under, wind: G.wind, motor: G.mode === 'drive' ? Math.abs(B.throttle) * 0.6 + Math.abs(B.speed) / 17 * 0.5 : (Math.abs(I.trollX) + Math.abs(I.trollY) > 0 ? 0.03 : 0),
     drag: G.F ? G.F.slip : 0, reel: (G.mode === 'retrieve' || G.mode === 'fight') && I.primary ? G.reel : 0, daylight: G.light,
     strain: G.F ? G.F.Td / G.line : 0, salt: LAKE.salt,
-    rain: G.weather.rain ? 1 : 0, troll: G.mode !== 'drive' && G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep' ? Math.min(1, Math.hypot(I.trollX, I.trollY)) : 0, speed: G.mode === 'drive' ? Math.abs(B.speed) : 0, chop: waveState.amp,
+    rain: G.weather.rain ? (G.weather.storm ? 1.3 : 1) : 0, troll: G.mode !== 'drive' && G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep' ? Math.min(1, Math.hypot(I.trollX, I.trollY)) : 0, speed: G.mode === 'drive' ? Math.abs(B.speed) : 0, chop: waveState.amp,
   });
   if (VR && VR.active) { if (G.mode !== 'menu') { vrSonarT -= dt; if (vrSonarT <= 0) { vrSonarT = 0.1; updateSonar(0.1); } } toastT -= dt; return; } // in VR the page's HUD and maps are hidden, so skip them
   if (G.mode !== 'menu') { updateSonar(dt); mapT -= dt; if (mapT <= 0) { mapT = 0.15; drawMap(mctx, mapC.width); if (bigMap) drawMap(bctx, bigC.width); } }

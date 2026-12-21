@@ -26,7 +26,7 @@ export class Sfx {
     // the trolling motor's electric whine, rain on the water, and the hull slapping chop at speed
     this.trollOsc = c.createOscillator(); this.trollOsc.type = 'sine'; this.trollOsc.frequency.value = 820;
     this.trollG = c.createGain(); this.trollG.gain.value = 0; this.trollOsc.connect(this.trollG).connect(this.master); this.trollOsc.start();
-    this.rain = this.loop(this.white, 'highpass', 2500, 0);
+    this.rain = this.makeRain();
     this.slapT = 0;
     this.drag = this.loop(this.white, 'bandpass', 3800, 0);
     this.drag.f.Q.value = 6;
@@ -37,8 +37,47 @@ export class Sfx {
     this.strainOsc.connect(this.strainG).connect(this.master); this.strainOsc.start();
   }
   // night chorus: cricket trills and the odd bullfrog
-  cricket() { if (!this.ctx) return; const f = 4200 + Math.random() * 600; for (let i = 0; i < 3; i++) setTimeout(() => this.tone(f, f * 0.98, 0.035, 0.022), i * 55); }
+  cricket() { if (!this.ctx) return; const f = 4200 + Math.random() * 600; for (let i = 0; i < 3; i++) setTimeout(() => this.tone(f, f * 0.98, 0.045, 0.012), i * 55); }
   frog() { this.tone(160 + Math.random() * 40, 95, 0.35, 0.12, 'triangle'); setTimeout(() => this.tone(140, 85, 0.3, 0.09, 'triangle'), 380); }
+  // Rain: a soft broadband wash that drifts in level, a dense bed of small drops on the water, and a quieter patter
+  // of bigger drops on the boat. The drop beds are pre-rendered with every drop given a soft onset, and they wrap
+  // around their own ends, so nothing clicks and the loop never has a seam. Two copies play at slightly different
+  // speeds so the pattern never audibly repeats.
+  makeRain() {
+    const c = this.ctx, sr = c.sampleRate, out = c.createGain(); out.gain.value = 0; out.connect(this.master);
+    const drops = (secs, perSec, f0, f1, dur0, dur1, amp, noisy) => {
+      const len = Math.floor(sr * secs), b = c.createBuffer(1, len, sr), d = b.getChannelData(0), n = Math.floor(secs * perSec);
+      for (let k = 0; k < n; k++) {
+        const st = Math.floor(Math.random() * len), f = f0 * Math.pow(f1 / f0, Math.random()), du = dur0 + Math.random() * (dur1 - dur0), N = Math.floor(du * sr);
+        const a = amp * Math.pow(Math.random(), 1.6), att = Math.max(8, Math.floor(0.0015 * sr)), ph0 = Math.random() * 6.28;
+        let lp = 0;
+        for (let i = 0; i < N; i++) {
+          const env = (i < att ? (i / att) * (i / att) : 1) * Math.exp(-i / (N * 0.28));
+          // a falling chirp like a drop hitting water, or filtered noise for a tap on the hull
+          const v = noisy ? (lp += ((Math.random() * 2 - 1) - lp) * (f / sr * 6)) : Math.sin(ph0 + 2 * Math.PI * f * (1 - i / N * 0.35) * i / sr);
+          d[(st + i) % len] += v * env * a;
+        }
+      }
+      return b;
+    };
+    const play = (buf, rate, type, freq, q, gain) => {
+      const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
+      const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = c.createGain(); g.gain.value = gain; s.connect(f).connect(g).connect(out); s.start(0, Math.random() * buf.duration); return g;
+    };
+    // the wash: broadband noise, rolled off at both ends so it's a hush rather than a hiss
+    const wash = c.createBufferSource(); wash.buffer = this.white; wash.loop = true;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+    const wg = c.createGain(); wg.gain.value = 0.5; wash.connect(hp).connect(lp).connect(wg).connect(out); wash.start();
+    // slow swells in the wash as the shower thickens and thins
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.12; lfo.connect(lg).connect(wg.gain); lfo.start();
+    const water = drops(5.3, 260, 1400, 4200, 0.006, 0.02, 0.22, false);
+    play(water, 1.0, 'lowpass', 6000, 0.5, 0.55); play(water, 0.93, 'lowpass', 5200, 0.5, 0.4);
+    const hull = drops(4.1, 26, 500, 1400, 0.012, 0.035, 0.35, true);
+    play(hull, 1.0, 'bandpass', 900, 0.6, 0.28);
+    return { g: out };
+  }
   loop(buf, type, freq, gain) {
     const c = this.ctx, s = c.createBufferSource(); s.buffer = buf; s.loop = true;
     const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq;
@@ -51,14 +90,14 @@ export class Sfx {
     const c = this.ctx, t = c.currentTime, s = c.createBufferSource(); s.buffer = this.white;
     const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
     if (sweep) f.frequency.exponentialRampToValueAtTime(Math.max(40, freq * sweep), t + dur);
-    const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + Math.min(0.006, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     s.connect(f).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
   tone(f0, f1, dur, gain, type = 'sine') {
     if (!this.ctx) return;
     const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + Math.min(0.008, dur * 0.25)); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.02);
   }
   splash(size = 1) { this.burst(0.25 + size * 0.35, 'lowpass', 2500 * size + 800, 0.5 * Math.min(1.5, size), 0.7, 0.2); this.tone(500, 120, 0.12, 0.15 * size); }
@@ -106,7 +145,7 @@ export class Sfx {
     this.motorOsc2.frequency.setTargetAtTime((35 + s.motor * 90) * 0.503, this.ctx.currentTime, 0.2);
     this.trollG.gain.setTargetAtTime(s.under ? 0 : (s.troll || 0) * 0.02, this.ctx.currentTime, 0.2);
     this.trollOsc.frequency.setTargetAtTime(700 + (s.troll || 0) * 260, this.ctx.currentTime, 0.3);
-    this.rain.g.gain.setTargetAtTime(s.under ? (s.rain || 0) * 0.03 : (s.rain || 0) * 0.07, this.ctx.currentTime, 0.8);
+    this.rain.g.gain.setTargetAtTime(s.under ? (s.rain || 0) * 0.025 : (s.rain || 0) * 0.16, this.ctx.currentTime, 1.6);
     if ((s.speed || 0) > 4 && !s.under) { this.slapT -= dt * (s.speed / 10) * (0.6 + (s.chop || 0) * 8); if (this.slapT <= 0) { this.slapT = 0.35 + Math.random() * 0.5; this.burst(0.09, 'lowpass', 220, 0.18 + Math.min(0.2, s.speed * 0.008), 1.2); } }
     this.drag.g.gain.setTargetAtTime(s.drag * 0.3, this.ctx.currentTime, 0.04);
     this.drag.f.frequency.setTargetAtTime(2500 + s.drag * 3000, this.ctx.currentTime, 0.05);
