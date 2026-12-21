@@ -1274,8 +1274,16 @@ export function buildWorld(scene, density = 1) {
   return world;
 }
 
-// Habitat score at a point, used for fish placement and the sonar.
+// Habitat score at a point, used for fish placement and the sonar. Cover never moves, so answers are kept on a
+// half-metre grid: the fish ask this many times a frame, and on a headset the CPU time matters.
+const habCache = new Map();
 export function habitatAt(x, z) {
+  const ix = Math.round(x * 2), iz = Math.round(z * 2), key = ix * 65536 + iz;
+  let h = habCache.get(key);
+  if (!h) { if (habCache.size > 250000) habCache.clear(); h = habitatRaw(ix / 2, iz / 2); habCache.set(key, h); }
+  return { depth: -heightAt(x, z), weed: h.weed, pad: h.pad, wood: h.wood, rock: h.rock, dock: h.dock };
+}
+function habitatRaw(x, z) {
   const depth = -heightAt(x, z);
   let weed = 0, pad = 0, wood = 0, rock = 0, dock = 0;
   for (const b of cover.weedBeds) { const d = Math.hypot(x - b.x, z - b.z); if (d < b.r * 1.3) weed = Math.max(weed, 1 - sstep(b.r * 0.6, b.r * 1.3, d)); }

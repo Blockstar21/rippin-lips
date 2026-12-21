@@ -104,19 +104,33 @@ export function createVR(o) {
     m.position.set(0, 0, -0.12); m.scale.setScalar(0.42); m.renderOrder = 999; head.add(m); return m;
   })();
   // panels: the menu/catch card in front of you, a toast line, and a wrist display on the left hand
-  const main = new Panel(0.9, 0.6), toastP = new Panel(0.9, 0.14, 1024), wrist = new Panel(0.16, 0.1, 512);
-  scene.add(main.mesh); scene.add(toastP.mesh);
+  const main = new Panel(1.0, 0.66), toastP = new Panel(0.9, 0.14, 1024), wrist = new Panel(0.16, 0.1, 512);
+  dolly.add(main.mesh); dolly.add(toastP.mesh); // panels ride with you
   main.mesh.material.depthTest = false; toastP.mesh.material.depthTest = false; toastP.mesh.renderOrder = 11;
   let mainSpec = null, mainCb = null, mainKey = '';
   V.showPanel = (key, spec, cb) => {
     if (!spec) { main.mesh.visible = false; mainSpec = null; mainKey = ''; return; }
     mainSpec = spec; mainCb = cb; main.draw(spec);
-    if (key !== mainKey) { // place it in front of where you're looking, at a comfortable height
-      mainKey = key; const hp = head.getWorldPosition(new V3()), hd = head.getWorldDirection(new V3()); hd.y = 0; if (hd.lengthSq() < 1e-6) hd.set(0, 0, -1); hd.normalize();
-      main.mesh.position.copy(hp).addScaledVector(hd, 1.05); main.mesh.position.y = hp.y - 0.12; main.mesh.lookAt(hp.x, main.mesh.position.y, hp.z);
-    }
-    main.mesh.visible = true;
+    if (key !== mainKey) { mainKey = key; V.needPlace = true; main.mesh.visible = false; } // a new menu opens in front of you, once tracking is up
   };
+  // the headset reports no pose for the first frames of a session (it reads as lying on the deck), so a panel waits
+  // for real tracking before it's placed; it re-centers if you look well away from it for a second
+  V.needPlace = false; let awayT = 0;
+  const placeMain = (dt) => {
+    if (!mainSpec || (!main.mesh.visible && !V.needPlace)) return;
+    const hp = head.position, tracked = hp.y > 0.5 || V.seated;
+    if (!tracked) { main.mesh.visible = false; return; }
+    const hd = new V3(0, 0, -1).applyQuaternion(head.quaternion); hd.y = 0; if (hd.lengthSq() < 1e-6) hd.set(0, 0, -1); hd.normalize();
+    const toP = main.mesh.position.clone().sub(hp); toP.y = 0; const ang = toP.lengthSq() > 1e-6 ? hd.angleTo(toP.normalize()) : 3;
+    awayT = ang > 1.1 ? awayT + dt : 0;
+    if (V.needPlace || awayT > 1.0) {
+      V.needPlace = false; awayT = 0;
+      main.mesh.position.copy(hp).addScaledVector(hd, 1.0); main.mesh.position.y = hp.y - 0.12;
+      main.mesh.rotation.set(0, Math.atan2(-hd.x, -hd.z), 0);
+    }
+    if (mainSpec) main.mesh.visible = true;
+  };
+  V.placeMain = placeMain;
   V.toast = (msg, dur = 2.5) => { V.toastMsg = msg; V.toastT = dur; toastP.draw({ lines: [msg] }); };
 
   // ---------- entering and leaving VR ----------
@@ -129,6 +143,7 @@ export function createVR(o) {
       V.session = session;
       try { renderer.xr.setFoveation(1); } catch (e) { }
       await renderer.xr.setSession(session);
+      try { renderer.xr.setFoveation(1); } catch (e) { }
       V.active = true; V.yawOff = 0;
       session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible' && o.onHidden) o.onHidden(); });
       session.addEventListener('end', () => { V.active = false; V.session = null; main.mesh.visible = false; toastP.mesh.visible = false; dot.visible = false; if (o.onExit) o.onExit(); });
@@ -143,7 +158,7 @@ export function createVR(o) {
   // ---------- per-frame input from the Touch controllers ----------
   const tip = { prev: new V3(), vel: new V3(), has: false, hist: [], lastG: -9 };
   const crank = { c: new V3(), ang: 0, init: false, rate: 0 }; V._crank = crank;
-  let snapReady = true, clock = 0;
+  let snapReady = true, clock = 0; const rcast = new THREE.Raycaster();
   const btn = (C, i) => !!(C && C.gp && C.gp.buttons[i] && C.gp.buttons[i].pressed);
   const val = (C, i) => (C && C.gp && C.gp.buttons[i] ? C.gp.buttons[i].value : 0);
   const ax = (C, i) => { const v = C && C.gp && C.gp.axes ? C.gp.axes[i] || 0 : 0; return Math.abs(v) < 0.15 ? 0 : v; };
@@ -215,9 +230,9 @@ export function createVR(o) {
     // pointing at panels
     V.click = false;
     if (main.mesh.visible && R) {
-      const rc = new THREE.Raycaster(); const o2 = R.c.getWorldPosition(new V3()), d2 = R.c.getWorldDirection(new V3()).negate();
-      rc.set(o2, d2); const hit = rc.intersectObject(main.mesh, false)[0];
-      main.hover = hit ? main.hit(hit.uv) : -1; if (mainSpec) main.draw(mainSpec);
+      main.mesh.updateMatrixWorld(true); const o2 = R.c.getWorldPosition(new V3()), d2 = R.c.getWorldDirection(new V3()).negate();
+      rcast.set(o2, d2); const hit = rcast.intersectObject(main.mesh, false)[0];
+      main.mesh.updateMatrixWorld(true); const hv = hit ? main.hit(hit.uv) : -1; main.hover = hv; if (mainSpec) main.draw(mainSpec);
       ray.visible = true; if (ray.parent !== R.c) R.c.add(ray); ray.scale.z = hit ? hit.distance : 3;
       dot.visible = !!hit; if (hit) dot.position.copy(hit.point);
       if (pr(R, 0) && main.hover >= 0 && mainCb) { const id = main.buttons[main.hover].id; V.click = true; setTimeout(() => mainCb(id), 0); }
@@ -229,18 +244,23 @@ export function createVR(o) {
   };
 
   // ---------- per-frame placement ----------
-  V.update = (dt, G, B, info) => {
-    clock += 0;
+  // lock the rig to the deck exactly, every frame: heading only, so the horizon never tilts under you
+  V.place = (G, B) => {
     const drive = G.mode === 'drive';
-    const spot = drive ? (LAKE.salt ? new V3(0.53, 0.37, -1.25) : new V3(0.55, 0.37, -1.45)) : new V3(0, 0.37, 1.85);
-    boat.updateMatrixWorld(true);
+    const spot = drive ? (LAKE.salt ? V.tmp.set(0.53, 0.37, -1.25) : V.tmp.set(0.55, 0.37, -1.45)) : V.tmp.set(0, 0.37, 1.85);
     if (V.seated) spot.y += 0.45; // playing sitting down: lift you to standing eye height
-    const p = boat.localToWorld(spot); dolly.position.lerp(p, dolly.userData.init ? Math.min(1, dt * 12) : 1); dolly.userData.init = true;
-    if (drive !== V.wasDrive) { dolly.position.copy(p); V.wasDrive = drive; }
+    boat.updateMatrixWorld(true);
+    dolly.position.copy(boat.localToWorld(spot));
     dolly.rotation.set(0, B.heading + Math.PI + V.yawOff, 0);
     dolly.updateMatrixWorld(true);
+  };
+  V.tmp = new V3();
+  V.update = (dt, G, B, info) => {
+    const drive = G.mode === 'drive';
+    placeMain(dt);
     // vignette from speed and turning
-    const turn = Math.abs(B.yawRate || 0), mv = drive ? Math.min(1, Math.abs(B.speed) / 9 + turn * 0.8) : 0;
+    let dh = B.heading - (V.prevH ?? B.heading); dh = Math.atan2(Math.sin(dh), Math.cos(dh)); V.prevH = B.heading; V.turnRate = (V.turnRate || 0) + (Math.abs(dh) / Math.max(dt, 1e-3) - (V.turnRate || 0)) * Math.min(1, dt * 5);
+    const turn = V.turnRate, mv = drive ? Math.min(1, Math.abs(B.speed) / 9 + turn * 0.8) : 0;
     V.turnFlash = Math.max(0, (V.turnFlash || 0) - dt);
     vig.material.opacity += ((mv * 0.85 + (V.turnFlash > 0 ? 0.5 : 0)) - vig.material.opacity) * Math.min(1, dt * 6);
     vig.visible = vig.material.opacity > 0.01;
@@ -255,11 +275,11 @@ export function createVR(o) {
     }
     // toast line floats just under your view
     V.toastT -= dt;
-    if (V.toastT > 0) {
-      const hp = head.getWorldPosition(new V3()), hd = head.getWorldDirection(new V3()).negate(); hd.y = 0; if (hd.lengthSq() < 1e-6) hd.set(0, 0, 1); hd.normalize();
-      const want = hp.clone().addScaledVector(hd, 1.2); want.y = hp.y - 0.35;
-      if (!toastP.mesh.visible) toastP.mesh.position.copy(want); else toastP.mesh.position.lerp(want, Math.min(1, dt * 4));
-      toastP.mesh.lookAt(hp.x, toastP.mesh.position.y, hp.z); toastP.mesh.visible = true;
+    if (V.toastT > 0 && (head.position.y > 0.5 || V.seated)) {
+      const hp = head.position, hd = new V3(0, 0, -1).applyQuaternion(head.quaternion); hd.y = 0; if (hd.lengthSq() < 1e-6) hd.set(0, 0, -1); hd.normalize();
+      const want = hp.clone().addScaledVector(hd, 1.2); want.y = hp.y - 0.38;
+      if (!toastP.mesh.visible) toastP.mesh.position.copy(want); else toastP.mesh.position.lerp(want, Math.min(1, dt * 3));
+      toastP.mesh.rotation.set(0, Math.atan2(-hd.x, -hd.z), 0); toastP.mesh.visible = true;
     } else toastP.mesh.visible = false;
   };
   // where the rod sits in your right hand: the butt tucked behind the palm, pointing out past your fist
