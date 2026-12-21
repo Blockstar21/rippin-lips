@@ -2192,7 +2192,7 @@ function updateRod(dt) {
     // lifting: the other hand cradles the belly; in the water it steadies him along the back, near the tail
     const belly = G.mode === 'release' && G.rel && G.rel.t > 0.8
       ? f.pos.clone().addScaledVector(fw, -f.lm * 0.14).addScaledVector(UP, f.lm * 0.09).addScaledVector(angler.getWorldPosition(new V3()).sub(f.pos).setY(0).normalize(), 0.03)
-      : f.pos.clone().addScaledVector(fw, -f.lm * 0.12).addScaledVector(UP, -f.lm * 0.16).addScaledVector(angler.getWorldPosition(new V3()).sub(f.pos).setY(0).normalize(), 0.05);
+      : f.pos.clone().addScaledVector(fw, -f.lm * 0.12).addScaledVector(UP, -f.lm * 0.125).addScaledVector(angler.getWorldPosition(new V3()).sub(f.pos).setY(0).normalize(), 0.05);
     angler.userData.holdFish(f.pos.clone().addScaledVector(fw, f.lm * 0.42).addScaledVector(UP, f.lm * 0.02), belly);
   } else if (G.mode === 'keep' && angler.userData.driveHands) {
     // hands back down at his sides once the fish is in the well
@@ -2805,8 +2805,29 @@ function vrCatch(dt) {
   if (vrc.held && G.mode === 'catch' && G.hooked) { f.syncMesh(); f.mesh.visible = true; } else if (G.hooked) { f.syncMesh(); f.mesh.visible = true; }
   vrc.wasDown = !!(g && g.down);
 }
+// lighter copies of the lake surface and the ground for the headset: same look, far fewer vertices
+const vrGeo = { water: null, terrain: null, orig: null };
+function vrLightGeometry(on, stage) {
+  if (!vrGeo.orig) vrGeo.orig = { water: world.water.geometry, terrain: world.terrain.geometry };
+  if (!on) { world.water.geometry = vrGeo.orig.water; world.terrain.geometry = vrGeo.orig.terrain; return; }
+  if (!vrGeo.water) { vrGeo.water = new THREE.PlaneGeometry(2 * HALF, 2 * HALF, 150, 150).rotateX(-Math.PI / 2); }
+  world.water.geometry = vrGeo.water;
+  if (stage >= 2) {
+    if (!vrGeo.terrain) { // every other row and column of the full ground mesh, keeping its colours and blend weights
+      const src = vrGeo.orig.terrain, n0 = Math.round(Math.sqrt(src.attributes.position.count)) - 1, n1 = n0 >> 1, g = new THREE.PlaneGeometry(2 * HALF, 2 * HALF, n1, n1).rotateX(-Math.PI / 2);
+      for (const name of Object.keys(src.attributes)) {
+        const a = src.attributes[name], isz = a.itemSize, out = new Float32Array((n1 + 1) * (n1 + 1) * isz);
+        for (let j = 0; j <= n1; j++) for (let i = 0; i <= n1; i++) { const si = (j * 2) * (n0 + 1) + i * 2, di = j * (n1 + 1) + i; for (let c = 0; c < isz; c++) out[di * isz + c] = a.array[si * isz + c]; }
+        g.setAttribute(name, new THREE.BufferAttribute(out, isz, a.normalized));
+      }
+      g.computeBoundingSphere(); vrGeo.terrain = g;
+    }
+    world.terrain.geometry = vrGeo.terrain;
+  } else world.terrain.geometry = vrGeo.orig.terrain;
+}
 function vrApplyPerf(stage) {
   vrPerf.stage = stage;
+  try { vrLightGeometry(true, stage); } catch (e) { console.warn('light geometry skipped', e); }
   if (!vrPerf.tagged && world.lod) { // heavy instanced sets with no draw distance (standing timber, logs) get one in VR
     vrPerf.tagged = true;
     scene.traverseVisible((o) => { if (!o.isInstancedMesh || o.userData.maxDist || world.lod.includes(o)) return; const g = o.geometry, tri = (g.index ? g.index.count : g.attributes.position.count) / 3; if (tri * o.count < 15000) return; if (!o.boundingSphere) o.computeBoundingSphere(); o.userData.maxDist = 150; o.userData.vrOnlyLod = true; world.lod.push(o); });
@@ -2879,7 +2900,7 @@ function setupVR() {
     renderer, scene, boat, LAKE, fbScale: () => (vrPerf.saved >= 3 ? 0.75 : 0.85),
     onSupport: (ok) => { for (const id of ['bVR', 'bPVR']) { const b = $(id); if (b) b.hidden = !ok; } },
     onEnter: () => { vrApplyPerf(Math.max(1, Math.min(2, vrPerf.saved))); vrPerf.warm = 4; angler.visible = false; vrHinted = {}; xrLast = performance.now(); renderer.setAnimationLoop(xrFrame); G.input = 'vr'; for (const id of ['help', 'pause', 'catchCard', 'tackle']) show(id, false); if (G.mode === 'paused') resume(); },
-    onExit: () => { sun.castShadow = Q.shadows; renderer.setAnimationLoop(null); angler.visible = true; G.input = 'kb'; camInit = false; last = performance.now(); resize(); requestAnimationFrame(frame); if (G.mode === 'catch') show('catchCard', true); },
+    onExit: () => { try { vrLightGeometry(false); } catch (e) { } sun.castShadow = Q.shadows; renderer.setAnimationLoop(null); angler.visible = true; G.input = 'kb'; camInit = false; last = performance.now(); resize(); requestAnimationFrame(frame); if (G.mode === 'catch') show('catchCard', true); },
     onHidden: () => { if (G.mode !== 'menu' && G.mode !== 'paused' && G.mode !== 'results') pause(); },
     onError: (e) => { toast(/Security|NotAllowed|permission|feature/i.test(String(e && (e.name + e.message))) ? 'VR is blocked inside this page. Open the game at its own web address to play in VR.' : "Couldn't start VR: " + ((e && e.message) || 'unknown error'), 4.5); },
   });

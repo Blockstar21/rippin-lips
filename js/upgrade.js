@@ -616,7 +616,7 @@ export async function upgradeWorld(world, scene, ctx) {
     // both hands on the wheel while he drives
     angler.userData.driveHands = (l, r) => { armIK('l', l, 0.5, -0.8, -0.2, 0.9); armIK('r', r, -0.5, -0.8, -0.2, 0.9); };
     // hero shot: right hand lips the fish, left hand cradles its belly
-    angler.userData.holdFish = (mouth, belly) => { armIK('r', mouth, -0.5, -0.9, -0.2, 0); armIK('l', belly, 0.6, -0.8, -0.3, 0.55); };
+    angler.userData.holdFish = (mouth, belly) => { armIK('r', mouth, -0.5, -0.9, -0.2, curlSign * 0.8); armIK('l', belly, 0.6, -0.8, -0.3, curlSign * 0.45); };
     angler.userData.pose('aim', 0, 1);
     window.__anglerOK = true;
   })().catch((e) => {

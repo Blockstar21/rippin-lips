@@ -280,15 +280,22 @@ function fishGeometry(sp) {
   }
   // ---- fins ----
   const FN = G[1];
-  // shape: [[a, b]] outline in fin space (a along the base 0..1, b out from the body 0..1); map turns (a, b) into xyz
-  const finFrom = (outline, map, uvOf) => {
-    const shape = new THREE.Shape(outline.map(([a, b]) => new THREE.Vector2(a, b)));
-    const sg = new THREE.ShapeGeometry(shape, 6), pp = sg.attributes.position, ix = sg.index ? sg.index.array : null;
-    const b0 = FN.p.length / 3;
-    for (let k = 0; k < pp.count; k++) { const a = pp.getX(k), b = pp.getY(k), q = map(a, b); FN.p.push(q[0], q[1], q[2]); const uv = uvOf ? uvOf(a, b) : [a, b]; FN.u.push(uv[0], uv[1]); }
-    if (ix) for (let k = 0; k < ix.length; k++) FN.i.push(ix[k] + b0); else for (let k = 0; k < pp.count; k++) FN.i.push(b0 + k);
+  // fins are built as fans of rays: each column runs from the base out to a smooth (spline) edge, and the
+  // membrane pleats between the rays and curls a little, so no fin reads as a flat cut-out plate
+  const resample = (pts, n) => new THREE.SplineCurve(pts.map(([a, b]) => new THREE.Vector2(a, b))).getSpacedPoints(n - 1).map((v) => [v.x, v.y]);
+  const finFan = (edgeRaw, baseOf, map, uvOf, rays) => {
+    const M = LITE ? Math.max(12, rays * 2) : Math.max(20, rays * 4), R = LITE ? 2 : 4, edge = resample(edgeRaw, M + 1), b0 = FN.p.length / 3;
+    for (let j = 0; j <= M; j++) {
+      const e = edge[j], f = j / M, bs = baseOf(f, e);
+      for (let r = 0; r <= R; r++) {
+        const rr = r / R, a = bs[0] + (e[0] - bs[0]) * rr, b = bs[1] + (e[1] - bs[1]) * rr;
+        const pleat = LITE ? 0 : Math.sin(f * rays * Math.PI * 2) * rr * (0.6 + 0.4 * rr);
+        const q = map(a, b, pleat, rr, f); FN.p.push(q[0], q[1], q[2]); const uv = uvOf ? uvOf(a, b) : [a, b]; FN.u.push(uv[0], uv[1]);
+      }
+    }
+    for (let j = 0; j < M; j++) for (let r = 0; r < R; r++) { const k = b0 + j * (R + 1) + r, k2 = k + R + 1; FN.i.push(k, k2, k + 1, k + 1, k2, k2 + 1); }
   };
-  // median fin along the back or belly: outline runs base front -> base back -> along the top back to front
+  // median fin along the back or belly: columns stand straight up from the base, pleats follow the spines
   const finTop = (f, a) => {
     if (f.sail) return Math.sin(Math.min(1, a / 0.35) * Math.PI / 2) * (1 - Math.pow(Math.max(0, a - 0.55) / 0.45, 1.5) * 0.85);
     if (f.sickle) return a < 0.25 ? Math.pow(a / 0.25, 0.6) : Math.max(0.08, 1 - Math.pow((a - 0.25) / 0.75, 0.45) * 0.95);
@@ -301,13 +308,15 @@ function fishGeometry(sp) {
     const ld = f.lead || 0.25; return a < ld ? Math.sin(a / ld * Math.PI / 2) : 1 - Math.pow((a - ld) / (1 - ld), 1.8) * 0.75;
   };
   const median = (f, up) => {
-    const N = f.spiny ? Math.max(24, f.spiny * 4) : 20, pts = [[0, 0], [1, 0]];
-    for (let k = N; k >= 0; k--) { const a = k / N; pts.push([a, Math.max(0.03, finTop(f, a))]); }
-    finFrom(pts, (a, b) => {
+    const N = f.spiny ? Math.max(24, f.spiny * 4) : 20, pts = [];
+    for (let k = 0; k <= N; k++) { const a = k / N; pts.push([a, Math.max(0.03, finTop(f, a))]); }
+    const rays = f.spiny ? f.spiny + Math.round((1 - (f.soft || 1)) * 14) : Math.max(4, Math.round((f.t1 - f.t0) * 70)), len = f.t1 - f.t0;
+    const amp = Math.min(0.0045, f.h * sp.H * 0.05 + len * 0.004);
+    finFan(pts, (fr, e) => [Math.min(1, Math.max(0, e[0])), 0], (a, b, pl, rr) => {
       const t = f.t0 + (f.t1 - f.t0) * a, z = zAt(t) - b * f.h * sp.H * (f.sail ? 0.12 : 0.45);
       const y0 = up ? topY(t) * 0.92 : botY(t) * 0.92;
-      return [0, y0 + (up ? 1 : -1) * b * f.h * sp.H, z];
-    });
+      return [pl * amp + rr * rr * amp * 0.6, y0 + (up ? 1 : -1) * b * f.h * sp.H, z];
+    }, null, rays);
   };
   for (const f of plan.dorsal || []) median(f, true);
   if (plan.anal) median(plan.anal, false);
@@ -316,7 +325,7 @@ function fishGeometry(sp) {
     const [a0, a1] = plan.finlets, n = 7;
     for (let k = 0; k < n; k++) { const t = a0 + (a1 - a0) * (k + 0.5) / n; for (const up of [true, false]) median({ t0: t - 0.01, t1: t + 0.012, h: 0.12, lead: 0.15 }, up); }
   }
-  // tail
+  // tail: rays fan from the wrist of the tail to the edge, pleated, with the soft S of a swimming fin
   {
     const tl = plan.tl || 0.18, tH = sp.H * 0.62 * (sp.tail || 1), z0 = zAt(1) + 0.012, kind = plan.tail || 'emarg';
     let o;
@@ -324,19 +333,24 @@ function fishGeometry(sp) {
     else if (kind === 'fork') o = [[0, -0.18], [0.35, -0.55], [0.8, -0.9], [1, -1], [0.85, -0.6], [0.6, -0.2], [0.55, 0], [0.6, 0.2], [0.85, 0.6], [1, 1], [0.8, 0.9], [0.35, 0.55], [0, 0.18]];
     else if (kind === 'trunc') o = [[0, -0.2], [0.45, -0.6], [0.92, -0.88], [1, -0.7], [1.02, -0.3], [1.03, 0], [1.02, 0.3], [1, 0.7], [0.92, 0.88], [0.45, 0.6], [0, 0.2]];
     else o = [[0, -0.2], [0.4, -0.58], [0.9, -0.92], [1, -0.85], [0.9, -0.4], [0.84, 0], [0.9, 0.4], [1, 0.85], [0.9, 0.92], [0.4, 0.58], [0, 0.2]];
-    finFrom(o, (a, b) => [Math.sin(b * 2.4) * 0.006, b * tH, z0 - a * tl], (a, b) => [(b + 1) / 2, a]);
+    const s0 = o[0], s1 = o[o.length - 1], amp = tH * 0.025;
+    finFan(o, (fr) => [s0[0] + (s1[0] - s0[0]) * fr, s0[1] + (s1[1] - s0[1]) * fr], (a, b, pl) => [Math.sin(b * 2.4) * 0.006 + pl * amp, b * tH, z0 - a * tl], (a, b) => [(b + 1) / 2, a], sp.salt ? 22 : 18);
   }
-  // paired fins: pectorals behind the gill plate, pelvics under the belly
-  const paired = (t, len, wdt, side, dir, lift) => {
+  // paired fins: pectorals behind the gill plate, pelvics under the belly; rounded fans that cup a little
+  const paired = (t, len, wdt, side, dir, lift, rays) => {
     const ox = halfW(t) * 0.92 * side, oy = (lift === 'low' ? botY(t) * 0.85 : botY(t) * 0.25), oz = zAt(t);
     const L = new THREE.Vector3(dir[0] * side, dir[1], dir[2]).normalize();
-    const Wv = new THREE.Vector3(0, 1, 0).addScaledVector(L, -L.y).normalize();
-    const shape = [[0, -0.22], [0.35, -0.45], [0.8, -0.38], [1, -0.08], [0.95, 0.2], [0.6, 0.42], [0.2, 0.3], [0, 0.22]];
-    finFrom(shape, (a, b) => [ox + L.x * a * len + Wv.x * b * wdt, oy + L.y * a * len + Wv.y * b * wdt, oz + L.z * a * len + Wv.z * b * wdt], (a, b) => [b + 0.5, 0.3 + a * 0.7]);
+    const Wv = new THREE.Vector3(0, 1, 0).addScaledVector(L, -L.y).normalize(), Nv = new THREE.Vector3().crossVectors(L, Wv).normalize();
+    const shape = [[0, -0.22], [0.22, -0.38], [0.5, -0.46], [0.8, -0.38], [0.97, -0.16], [1, 0.02], [0.95, 0.2], [0.78, 0.36], [0.5, 0.42], [0.22, 0.32], [0, 0.22]];
+    const s0 = shape[0], s1 = shape[shape.length - 1], amp = wdt * 0.04;
+    finFan(shape, (fr) => [s0[0] + (s1[0] - s0[0]) * fr, s0[1] + (s1[1] - s0[1]) * fr], (a, b, pl, rr) => {
+      const w = (pl * amp + rr * rr * len * 0.08 - b * b * len * 0.05 * rr) * side; // pleats, a soft curl back toward the body and cupped sides
+      return [ox + L.x * a * len + Wv.x * b * wdt + Nv.x * w, oy + L.y * a * len + Wv.y * b * wdt + Nv.y * w, oz + L.z * a * len + Wv.z * b * wdt + Nv.z * w];
+    }, (a, b) => [b + 0.5, 0.3 + a * 0.7], rays);
   };
   for (const side of [-1, 1]) {
-    paired(plan.pect || 0.25, (plan.pl || 0.18) * (sp.salt ? 1.1 : 1), sp.H * 0.3, side, [0.7, -0.2, -1], 'mid');
-    paired(plan.pelvic || 0.33, (plan.pl || 0.18) * 0.75, sp.H * 0.22, side, [0.25, -0.55, -1], 'low');
+    paired(plan.pect || 0.25, (plan.pl || 0.18) * (sp.salt ? 1.1 : 1), sp.H * 0.3, side, [0.7, -0.2, -1], 'mid', 13);
+    paired(plan.pelvic || 0.33, (plan.pl || 0.18) * 0.75, sp.H * 0.22, side, [0.25, -0.55, -1], 'low', 7);
   }
   if (plan.barbels) for (const [sx, sy, len] of [[0.6, 0.2, 0.14], [-0.6, 0.2, 0.14], [0.9, -0.1, 0.1], [-0.9, -0.1, 0.1], [0.3, -0.5, 0.06], [-0.3, -0.5, 0.06], [0.15, 0.4, 0.05], [-0.15, 0.4, 0.05]]) {
     const b0 = new THREE.Vector3(sx * halfW(0.04), sy * sp.H * 0.2, zAt(0.03));
