@@ -368,11 +368,19 @@ function fishGeometry(sp) {
   const eyeR = sp.H * (sp.id === 'wall' ? 0.12 : sp.id === 'cat' ? 0.06 : 0.095), eyeT = 0.075;
   for (const sx of [-1, 1]) {
     const eg = new THREE.SphereGeometry(eyeR, LITE ? 12 : 20, LITE ? 8 : 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
-    eg.scale(1, 0.5, 1); eg.rotateZ(-sx * Math.PI / 2);
+    eg.scale(1, 0.6, 1); eg.rotateZ(-sx * Math.PI / 2);
     eg.translate(sx * halfW(eyeT) * 0.86, sp.H * (sp.id === 'cat' ? 0.06 : 0.12), zAt(eyeT));
     const ep = eg.attributes.position, eu = eg.attributes.uv, ei = eg.index.array, b0 = E.p.length / 3;
     for (let k = 0; k < ep.count; k++) { E.p.push(ep.getX(k), ep.getY(k), ep.getZ(k)); E.u.push(eu.getX(k), eu.getY(k)); }
     for (let k = 0; k < ei.length; k++) E.i.push(ei[k] + b0);
+    // the orbit: a soft rim of skin round the eye so it sits in the head instead of on it
+    if (!LITE) {
+      const rg = new THREE.TorusGeometry(eyeR * 1.08, eyeR * 0.2, 6, 20); rg.scale(1, 1, 0.55); rg.rotateY(sx * Math.PI / 2);
+      rg.translate(sx * (halfW(eyeT) * 0.86 - eyeR * 0.02), sp.H * (sp.id === 'cat' ? 0.06 : 0.12), zAt(eyeT));
+      const rp = rg.attributes.position, ri = rg.index.array, rb = B.p.length / 3, vSide = sx > 0 ? 0.25 : 0.75;
+      for (let k = 0; k < rp.count; k++) { B.p.push(rp.getX(k), rp.getY(k), rp.getZ(k)); B.u.push(eyeT, vSide); }
+      for (let k = 0; k < ri.length; k++) B.i.push(ri[k] + rb);
+    }
   }
   if (sp.bill) { // marlin / sailfish spear, painted with the dark snout colour
     const bg = new THREE.ConeGeometry(sp.H * 0.06, sp.bill, 10); bg.rotateX(Math.PI / 2); bg.translate(0, sp.H * 0.04, 0.5 + sp.bill * 0.5 - 0.02);

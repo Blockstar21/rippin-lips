@@ -36,7 +36,13 @@ export function buildRod(scene, opts = {}) {
   const lathe = (pts, m, seg = 18) => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg); const o = new THREE.Mesh(g, m); handle.add(o); return o; };
   const k = salt ? 1.35 : 1;
   lathe([[0.001, -0.34], [0.014, -0.34], [0.0165, -0.33], [0.016, -0.305]].map(([r, y]) => [r * k, y]), rubber); // butt cap
-  lathe([[0.0135, -0.305], [0.0145, -0.25], [0.0148, -0.15], [0.0135, -0.06], [0.0125, -0.035]].map(([r, y]) => [r * k, y]), corkM); // rear grip
+  // split rear grip: a butt section and a short section under the palm, with bare blank and a carbon sleeve between
+  lathe([[0.0135, -0.305], [0.0145, -0.27], [0.0146, -0.215], [0.0132, -0.2]].map(([r, y]) => [r * k, y]), corkM, 22);
+  lathe([[0.0075, -0.2], [0.0074, -0.15], [0.0075, -0.1]].map(([r, y]) => [r * k, y]), metal, 14);
+  for (const y of [-0.2, -0.1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.0095 * k, 0.0095 * k, 0.006, 16), chrome); w.position.y = y; handle.add(w); }
+  lathe([[0.0128, -0.1], [0.0142, -0.085], [0.0145, -0.06], [0.0125, -0.035]].map(([r, y]) => [r * k, y]), corkM, 22);
+  // threaded reel seat nut: a few raised rings just ahead of the reel
+  for (let n = 0; n < 4; n++) { const t = new THREE.Mesh(new THREE.TorusGeometry(0.0121 * k, 0.0009 * k, 4, 20), metal); t.rotation.x = Math.PI / 2; t.position.y = 0.062 + n * 0.005; handle.add(t); }
   lathe([[0.0118, -0.035], [0.0125, -0.03], [0.0118, 0.0], [0.0112, 0.08], [0.0118, 0.09]].map(([r, y]) => [r * k, y]), metal); // reel seat
   lathe([[0.0118, 0.09], [0.0122, 0.1], [0.0115, 0.15], [0.0098, 0.175]].map(([r, y]) => [r * k, y]), corkM); // fore grip
   lathe([[0.0093, 0.175], [0.0098, 0.178], [0.0095, 0.19], [0.009, 0.192]].map(([r, y]) => [r * k, y]), chrome); // winding check
@@ -71,20 +77,33 @@ export function buildRod(scene, opts = {}) {
     const accent = mat(new THREE.MeshPhysicalMaterial({ color: salt ? 0x15161a : 0xb3261e, metalness: 0.7, roughness: 0.25, clearcoat: 1 }));
     const lineM = mat(new THREE.MeshStandardMaterial({ color: salt ? 0xd8d0b0 : 0x4a6a3a, roughness: 0.6 }));
     const cy = R + 0.012; // reel centre height above the seat
+    // low-profile frame: oval side plates stretched along the rod, domed palming covers and coloured rims
+    const ov = salt ? 1.0 : 1.32; // freshwater baitcasters sit long and low; the big offshore reel stays round
     for (const sx of [-1, 1]) {
-      const plate = new THREE.Mesh(new THREE.CylinderGeometry(R, R, Wd * 0.22, 28), side); plate.rotation.z = Math.PI / 2; plate.position.set(sx * Wd * 0.62, 0.012, cy); reel.add(plate);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 0.72, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.32), side); cap.rotation.z = -sx * Math.PI / 2; cap.position.set(sx * Wd * 0.72, 0.012, cy); reel.add(cap);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.98, R * 0.06, 6, 28), accent); rim.rotation.y = Math.PI / 2; rim.position.set(sx * Wd * 0.74, 0.012, cy); reel.add(rim);
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(R, R, Wd * 0.22, 32), side); plate.rotation.z = Math.PI / 2; plate.scale.set(ov, 1, 1); plate.position.set(sx * Wd * 0.62, 0.012, cy); reel.add(plate);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 0.8, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.36), side); cap.rotation.z = -sx * Math.PI / 2; cap.scale.set(ov, 1, 1); cap.position.set(sx * Wd * 0.71, 0.012, cy); reel.add(cap);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.98, R * 0.06, 6, 32), accent); rim.rotation.y = Math.PI / 2; rim.scale.set(1, ov, 1); rim.position.set(sx * Wd * 0.74, 0.012, cy); reel.add(rim);
     }
-    const spool = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.78, R * 0.78, Wd, 24), lineM); spool.rotation.z = Math.PI / 2; spool.position.set(0, 0.012, cy); reel.add(spool);
-    const bar = new THREE.Mesh(new RoundedBoxGeometry(Wd * 1.25, 0.03, 0.012, 2, 0.005), side); bar.position.set(0, -0.012, cy + R * 0.92); reel.add(bar);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.05, cy * 0.7), metal); foot.position.set(0, 0.012, cy * 0.35); reel.add(foot);
-    const lw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, Wd * 1.2, 8), chrome); lw.rotation.z = Math.PI / 2; lw.position.set(0, 0.012 + R * 1.05, cy - R * 0.25); reel.add(lw);
+    // spool with the line laid on in fine bands
+    const sp = []; for (let k = 0; k <= 16; k++) { const y = -Wd / 2 + Wd * k / 16; sp.push(new THREE.Vector2(R * (0.76 + (k % 2 ? 0.012 : 0) + (k === 0 || k === 16 ? -0.04 : 0)), y)); }
+    const spool = new THREE.Mesh(new THREE.LatheGeometry(sp, 28), lineM); spool.rotation.z = Math.PI / 2; spool.position.set(0, 0.012, cy); reel.add(spool);
+    // curved thumb bar across the back of the spool
+    const tb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-Wd * 0.62, -0.006, cy + R * 0.7), new THREE.Vector3(0, -0.016, cy + R * 0.98), new THREE.Vector3(Wd * 0.62, -0.006, cy + R * 0.7)]), 12, 0.0055, 8), side); reel.add(tb);
+    // reel foot: a tapered, rounded post down to the seat
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0065, cy * 0.75, 10), metal); foot.rotation.x = Math.PI / 2; foot.scale.set(1.6, 2.6, 1); foot.position.set(0, 0.012, cy * 0.36); reel.add(foot);
+    // level wind: a rounded hood across the front of the frame, the worm gear inside it and the line guide riding on top
+    const hood = new THREE.Mesh(new THREE.CapsuleGeometry(R * 0.2, Wd * 1.05, 4, 12), side); hood.rotation.z = Math.PI / 2; hood.scale.set(1, 1, 0.8); hood.position.set(0, 0.012 + R * ov * 0.98, cy - R * 0.42); reel.add(hood);
+    const lw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, Wd * 1.2, 8), chrome); lw.rotation.z = Math.PI / 2; lw.position.set(0, 0.012 + R * ov * 1.02, cy - R * 0.25); reel.add(lw);
+    const lg = new THREE.Mesh(new THREE.TorusGeometry(R * 0.13, R * 0.035, 6, 14), chrome); lg.position.set(0, 0.012 + R * ov * 1.0, cy - R * 0.08); lg.rotation.x = Math.PI / 2 - 0.4; reel.add(lg);
     // handle: crank arm with two knobs and a star drag at the hub, on the right side plate
     spin.position.set(Wd * 0.86, 0.012, cy); reel.add(spin);
     const arm = new THREE.Mesh(new RoundedBoxGeometry(0.006, salt ? 0.1 : 0.075, 0.012, 2, 0.003), side); spin.add(arm);
     for (const sy of [-1, 1]) { const kn = new THREE.Mesh(new THREE.CapsuleGeometry(salt ? 0.011 : 0.008, salt ? 0.016 : 0.012, 4, 10), salt ? rubber : accent); kn.rotation.z = Math.PI / 2; kn.position.set(0.012, sy * (salt ? 0.05 : 0.037), 0); spin.add(kn); }
-    const star = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.42, R * 0.42, 0.006, 5), accent); star.rotation.z = Math.PI / 2; star.position.set(Wd * 0.8, 0.012, cy); reel.add(star);
+    { // five-point star drag
+      const sh = new THREE.Shape(); for (let k = 0; k <= 10; k++) { const a2 = k / 10 * Math.PI * 2, rr = (k % 2 ? 0.55 : 1) * R * 0.44; k ? sh.lineTo(Math.cos(a2) * rr, Math.sin(a2) * rr) : sh.moveTo(rr, 0); }
+      const sg = new THREE.ExtrudeGeometry(sh, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2 }); sg.rotateY(Math.PI / 2);
+      const star = new THREE.Mesh(sg, accent); star.position.set(Wd * 0.78, 0.012, cy); reel.add(star);
+    }
   }
   reel.position.set(0, 0.03, 0.011 * k);
   // line running from the spool up through the guides to the tip

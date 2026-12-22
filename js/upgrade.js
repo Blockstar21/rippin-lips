@@ -135,6 +135,38 @@ export function detailAngler(model) {
 // An inflatable suspender life jacket like the tournament pros wear: two padded straps over the
 // shoulders, a waist belt and the inflator pouch. Each piece borrows the skin weights of the nearest
 // point on the body so it bends and twists with him.
+// Belt gear: a rag towel tucked in the right back pocket and a pliers sheath on the right hip, riding on the pelvis.
+export function dressGear(model) {
+  model.updateMatrixWorld(true);
+  const pel = model.getObjectByName('pelvis'); if (!pel) return;
+  const pts = [], v = new THREE.Vector3();
+  model.traverse((o) => { if (!o.isSkinnedMesh) return; const P = o.geometry.attributes.position; for (let k = 0; k < P.count; k += 2) { v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); if (v.y > 0.8 && v.y < 1.02) pts.push(v.clone()); } });
+  if (pts.length < 50) return;
+  const near = (x, y, r) => pts.filter((q) => Math.abs(q.x - x) < r && Math.abs(q.y - y) < r);
+  const back = near(-0.1, 0.9, 0.035), side = near(-0.16, 0.92, 0.06);
+  if (!back.length || !side.length) return;
+  const zb = Math.min(...back.map((q) => q.z)), xs = Math.min(...side.map((q) => q.x)), zs = side.reduce((a, q) => a + q.z, 0) / side.length;
+  const grp = new THREE.Group();
+  // towel: a soft cloth hanging from the pocket, curling away from the leg, with two coloured bands
+  const tw = 0.12, tl = 0.27, NX = 6, NY = 12, P = [], UV = [], I = [];
+  for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) { const u = i / NX, t = j / NY; P.push(-0.1 + (u - 0.5) * tw * (1 - t * 0.12), 0.95 - t * tl, zb - 0.012 - t * t * 0.05 - Math.sin(u * Math.PI) * 0.012 * t + Math.sin(t * 5 + u * 2) * 0.006); UV.push(u, t); }
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + NX + 1; I.push(a, b, a + 1, a + 1, b, b + 1); }
+  const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); tg.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); tg.setIndex(I); tg.computeVertexNormals();
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
+  if (g) { g.fillStyle = '#d9d3c4'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#2f5c8a'; g.fillRect(0, 92, 64, 8); g.fillRect(0, 104, 64, 4); g.fillStyle = 'rgba(0,0,0,.06)'; for (let y = 0; y < 128; y += 3) g.fillRect(0, y, 64, 1); }
+  const towM = new THREE.MeshStandardMaterial({ map: g ? new THREE.CanvasTexture(c) : null, color: g ? 0xffffff : 0xd9d3c4, roughness: 1, side: THREE.DoubleSide });
+  if (towM.map) towM.map.colorSpace = THREE.SRGBColorSpace;
+  grp.add(new THREE.Mesh(tg, towM));
+  // pliers sheath on the right hip with the two handles showing
+  const shM = new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.7 }), chM = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 1, roughness: 0.25 }), grM = new THREE.MeshStandardMaterial({ color: 0xc23a22, roughness: 0.5 });
+  const sh = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.1, 4, 10), shM); sh.scale.set(0.7, 1, 1); sh.position.set(xs - 0.012, 0.86, zs); sh.rotation.z = -0.08; grp.add(sh);
+  for (const dz of [-0.008, 0.008]) { const hnd = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.07, 3, 8), grM); hnd.position.set(xs - 0.012, 0.95, zs + dz); hnd.rotation.x = dz * 6; grp.add(hnd); const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.004, 0.02, 6), chM); jaw.position.set(xs - 0.012, 0.92, zs + dz * 0.5); grp.add(jaw); }
+  for (const o of grp.children) o.castShadow = true;
+  pel.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(pel.matrixWorld).invert();
+  for (const o of grp.children.slice()) { o.updateMatrix(); o.matrix.premultiply(inv); o.matrix.decompose(o.position, o.quaternion, o.scale); pel.add(o); }
+}
+
 export function dressPFD(model) {
   model.updateMatrixWorld(true);
   let body = null; const pts = [];
@@ -469,6 +501,7 @@ export async function upgradeWorld(world, scene, ctx) {
     try { dressAngler(model); } catch (e) { console.warn('cap and glasses skipped', e); }
     try { dressPFD(model); } catch (e) { console.warn('life jacket skipped', e); }
     try { detailAngler(model); } catch (e) { console.warn('skin detail skipped', e); }
+    try { dressGear(model); } catch (e) { console.warn('belt gear skipped', e); }
     angler.add(model);
     const B = (n) => model.getObjectByName(n);
     const bones = ['upperarm_r', 'lowerarm_r', 'hand_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r'].reduce((o, n) => (o[n] = B(n), o), {});

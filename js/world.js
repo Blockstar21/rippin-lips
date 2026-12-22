@@ -1536,7 +1536,25 @@ export function buildBoat() {
       const g = new THREE.ShapeGeometry(outer, 6); g.rotateX(-Math.PI / 2); g.translate(x, 0.374, z); hatches.push(g);
       const latch = new THREE.CircleGeometry(0.022, 14); latch.rotateX(-Math.PI / 2); latch.translate(x, 0.375, z + (Math.abs(x) > 0.1 ? d - 0.08 : -d + 0.05)); hatches.push(latch);
     }
-    const hm = new THREE.Mesh(mergeGeometries(hatches), seamM); hm.receiveShadow = true; boat.add(hm); }
+    const hm = new THREE.Mesh(mergeGeometries(hatches), seamM); hm.receiveShadow = true; boat.add(hm);
+    // stainless hardware: barrel hinges on the far edge of every lid, a raised ring round each latch, and pop-up cleats on the gunwales
+    const ssM = new THREE.MeshStandardMaterial({ color: 0xd0d4d8, metalness: 1, roughness: 0.22 }), hw = [];
+    for (const [x, z, w, d] of [[0, 0.95, 0.42, 0.26], [0.5, 1.35, 0.09, 0.62], [-0.5, 1.35, 0.09, 0.62], [0, -2.62, 0.38, 0.16]]) {
+      const side = Math.abs(x) > 0.1, lz = z + (side ? d - 0.08 : -d + 0.05);
+      const ringG = new THREE.TorusGeometry(0.024, 0.004, 6, 18); ringG.rotateX(Math.PI / 2); ringG.translate(x, 0.377, lz); hw.push(ringG);
+      const hz = z + (side ? -d + 0.01 : d - 0.01), hx = side ? [x] : [x - w * 0.55, x + w * 0.55];
+      for (const cx of (side ? [x] : hx)) for (const dz of side ? [0, -0.0] : [0]) {
+        const b = new THREE.CapsuleGeometry(0.006, side ? 0.05 : 0.06, 2, 8); b.rotateZ(Math.PI / 2); b.translate(cx, 0.379, hz + dz); hw.push(b);
+        const leaf = new THREE.BoxGeometry(side ? 0.06 : 0.07, 0.002, 0.024); leaf.translate(cx, 0.3755, hz + (side ? 0.014 : -0.014)); hw.push(leaf);
+      }
+    }
+    for (const z of [2.25, -2.35]) for (const sx of [-1, 1]) { // pop-up cleats, flush with the gunwale cap
+      const x = sx * (beam(z) / 1.1 - 0.1);
+      const base = new THREE.CapsuleGeometry(0.012, 0.09, 3, 10); base.rotateX(Math.PI / 2); base.scale(1.2, 0.35, 1); base.translate(x, 0.382, z); hw.push(base);
+      const horn = new THREE.CapsuleGeometry(0.007, 0.11, 3, 8); horn.rotateX(Math.PI / 2); horn.translate(x, 0.4, z); hw.push(horn);
+      for (const dz of [-0.025, 0.025]) { const post = new THREE.CylinderGeometry(0.006, 0.008, 0.02, 8); post.translate(x, 0.39, z + dz); hw.push(post); }
+    }
+    const hwM = new THREE.Mesh(mergeGeometries(hw.map((g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; })), ssM); boat.add(hwM); }
   // bucket seats: a soft cushion with a raised front edge, a curved back that wraps round the hips, piping and a pedestal
   const cushG = (() => {
     const sh = new THREE.Shape(), w = 0.23, d = 0.22, r = 0.08;
@@ -1594,11 +1612,34 @@ export function buildBoat() {
     // cowling: a sculpted side profile (tall rounded back, top sloping toward the boat), narrowing as it rises
     const cs = new THREE.Shape(); cs.moveTo(0.33, 0.32); cs.lineTo(0.36, 0.55); cs.quadraticCurveTo(0.37, 0.78, 0.23, 0.86); cs.quadraticCurveTo(0.0, 0.96, -0.24, 0.95);
     cs.quadraticCurveTo(-0.4, 0.93, -0.4, 0.74); cs.lineTo(-0.38, 0.42); cs.quadraticCurveTo(-0.37, 0.32, -0.28, 0.32); cs.lineTo(0.33, 0.32);
-    const cg = new THREE.ExtrudeGeometry(cs, { depth: 0.38, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 8, curveSegments: 16 });
-    cg.translate(0, 0, -0.19); cg.rotateY(-Math.PI / 2);
-    { const cp = cg.attributes.position; for (let k = 0; k < cp.count; k++) { const t = Math.max(0, (cp.getY(k) - 0.3) / 0.66); cp.setX(k, cp.getX(k) * (1 - t * t * 0.22)); } }
-    cg.computeVertexNormals();
+    // the profile sets the fore-and-aft reach at each height; each level is a rounded super-ellipse so the sides bulge
+    // and the top rolls over smoothly, rather than two flat side panels with a bevel round them
+    const outline = cs.getSpacedPoints(600), span = (y) => { let lo = 9, hi = -9; for (let i = 0; i < outline.length - 1; i++) { const p0 = outline[i], p1 = outline[i + 1]; if ((p0.y - y) * (p1.y - y) <= 0 && p0.y !== p1.y) { const x = p0.x + (p1.x - p0.x) * (y - p0.y) / (p1.y - p0.y); lo = Math.min(lo, x); hi = Math.max(hi, x); } } return hi > lo ? [lo, hi] : null; };
+    const yB = 0.27, yT = 0.995, NL = 30, NA = 44, pad = 0.06, cw = (y) => 0.275 * (1 - 0.22 * Math.pow(Math.max(0, (y - 0.3) / 0.66), 2));
+    const cP = [], cI = [], ring = (y, k2) => { // k2 shrinks the ring toward the top
+      const sp = span(Math.min(y, 0.945)) || [-0.05, 0.05], zc = (sp[0] + sp[1]) / 2, hz = ((sp[1] - sp[0]) / 2 + pad) * k2, hx = cw(y) * k2;
+      for (let j = 0; j < NA; j++) { const th = j / NA * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th), e = 2 / 2.6; cP.push(Math.sign(sn) * Math.pow(Math.abs(sn), e) * hx, y, (zc + Math.sign(c) * Math.pow(Math.abs(c), e) * hz)); }
+    };
+    for (let l = 0; l <= NL; l++) {
+      const u = l / NL, y = yB + (yT - yB) * (1 - Math.pow(1 - u, 1.6)), top = Math.max(0, (y - 0.86) / (yT - 0.86));
+      ring(y, Math.sqrt(Math.max(0.0001, 1 - top * top)) * (u < 0.04 ? 0.93 + u * 1.75 : 1));
+    }
+    for (let l = 0; l < NL; l++) for (let j = 0; j < NA; j++) { const a0 = l * NA + j, a1 = l * NA + (j + 1) % NA; cI.push(a0, a1, a0 + NA, a1, a1 + NA, a0 + NA); }
+    { const c0 = cP.length / 3, last = NL * NA; let cx = 0, cz = 0; for (let j = 0; j < NA; j++) { cx += cP[(last + j) * 3]; cz += cP[(last + j) * 3 + 2]; } cP.push(cx / NA, yT + 0.004, cz / NA); for (let j = 0; j < NA; j++) cI.push(last + j, last + (j + 1) % NA, c0); }
+    const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cP, 3)); cg.setIndex(cI); cg.computeVertexNormals();
     const cowl = new THREE.Mesh(cg, cowlM); motor.add(cowl);
+    // decal stripes that follow the curve of the hood: ribbons lifted just off the surface along each side
+    const ribbon = (y0, h, frac) => {
+      const P = [], I = [], vC = new THREE.Vector3(), cnt = (NA / 4) | 0;
+      for (const sx of [-1, 1]) for (const yy of [y0 - h / 2, y0 + h / 2]) {
+        const sp = span(yy), zc = (sp[0] + sp[1]) / 2, hz = (sp[1] - sp[0]) / 2 + pad, hx = cw(yy) + 0.003;
+        for (let j = 0; j <= cnt; j++) { const th = Math.PI / 2 + (j / cnt - 0.5) * Math.PI * frac, c = Math.cos(th), sn = Math.sin(th), e = 2 / 2.6; P.push(sx * Math.pow(Math.abs(sn), e) * hx, yy, (zc + Math.sign(c) * Math.pow(Math.abs(c), e) * (hz + 0.003))); }
+      }
+      for (let s2 = 0; s2 < 2; s2++) { const o = s2 * 2 * (cnt + 1); for (let j = 0; j < cnt; j++) { const a0 = o + j, b0 = o + cnt + 1 + j; I.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1); } }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, stripeM.clone()); m.material.side = THREE.DoubleSide; motor.add(m);
+    };
+    ribbon(0.58, 0.07, 0.62); ribbon(0.48, 0.02, 0.5);
     // lower cowl (chaps) flaring out a little, with a dark parting seam between the two halves
     const ls = new THREE.Shape(); ls.moveTo(0.36, 0.14); ls.lineTo(0.37, 0.3); ls.lineTo(-0.36, 0.3); ls.quadraticCurveTo(-0.4, 0.22, -0.34, 0.14); ls.lineTo(0.36, 0.14);
     const lg2 = new THREE.ExtrudeGeometry(ls, { depth: 0.42, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.03, bevelSegments: 5, curveSegments: 8 }); lg2.translate(0, 0, -0.21); lg2.rotateY(-Math.PI / 2);
@@ -1610,7 +1651,7 @@ export function buildBoat() {
     const vg = new THREE.ExtrudeGeometry(vs, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 }); vg.computeVertexNormals();
     const vent = new THREE.Mesh(vg, new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.85 })); vent.position.set(0, 0.84, -0.435); vent.rotation.x = 0.45; vent.rotation.y = Math.PI; motor.add(vent);
     for (let i = -2; i <= 2; i++) { const sl = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.2, 2, 6), lowerM); sl.rotation.z = Math.PI / 2; sl.position.set(0, 0.84 + i * 0.013, -0.452 - i * 0.006); sl.rotation.x = 0.45; motor.add(sl); }
-    for (const sx of [-1, 1]) { const d = new THREE.Mesh(new RoundedBoxGeometry(0.012, 0.07, 0.46, 2, 0.005), stripeM); d.position.set(sx * 0.262, 0.58, 0.0); motor.add(d); const d2 = new THREE.Mesh(new RoundedBoxGeometry(0.012, 0.02, 0.36, 2, 0.005), stripeM); d2.position.set(sx * 0.266, 0.48, 0.0); motor.add(d2); }
+    // (side stripes are the ribbons above)
     // midsection and lower leg: streamlined foil sections, fat and round at the front, tapering to a thin trailing edge
     const foil = (chord, thick, z0) => { const sh = new THREE.Shape(), N = 14, pts = [];
       for (let i = 0; i <= N; i++) { const t = i / N, yt = 5 * thick * (0.2969 * Math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1036 * t ** 4); pts.push([z0 - t * chord, yt]); }
@@ -1675,9 +1716,18 @@ export function buildBoat() {
     bakeGroup(tm); tm.position.set(-0.58, 0.32, 2.72); tm.rotation.x = 0.05; boat.add(tm);
     // foot pedal: a wedge on a rocker base that tips heel-to-toe as you steer
     const pw = new THREE.Shape(); pw.moveTo(-0.16, 0); pw.lineTo(0.16, 0); pw.quadraticCurveTo(0.17, 0.02, 0.15, 0.03); pw.lineTo(-0.14, 0.075); pw.quadraticCurveTo(-0.17, 0.07, -0.16, 0);
-    const pg = new THREE.ExtrudeGeometry(pw, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.01, bevelSegments: 3, curveSegments: 6 }); pg.translate(0, 0, -0.09); pg.rotateY(-Math.PI / 2); pg.computeVertexNormals();
+    const pg = new THREE.ExtrudeGeometry(pw, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.01, bevelSegments: 3, curveSegments: 6 }); pg.translate(0, 0, -0.09); pg.rotateY(-Math.PI / 2);
+    { const pp = pg.attributes.position; for (let k = 0; k < pp.count; k++) { const z = pp.getZ(k), t = Math.min(1, Math.max(0, (z + 0.17) / 0.34)); pp.setX(k, pp.getX(k) * (0.78 + 0.22 * Math.sin(t * Math.PI * 0.5 + 0.35))); } } // narrower at the heel, like a shoe
+    pg.computeVertexNormals();
     pedal = new THREE.Mesh(pg, tmM); pedal.position.set(-0.14, 0.39, 2.1); boat.add(pedal); boat.userData.pedal = pedal;
-    const pbase = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.02, 16), tmM); pbase.position.set(-0.14, 0.38, 2.1); boat.add(pbase);
+    { // rubber tread ribs across the top, a toe bumper and the momentary button on the side, all riding with the pedal
+      const treadM = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.95 }), topY = (z) => 0.03 + (0.15 - z) / 0.29 * 0.045 + 0.011;
+      for (let n = 0; n < 7; n++) { const z = -0.11 + n * 0.035, w = 0.13 * (0.8 + 0.2 * (z + 0.17) / 0.34); const r = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, w, 2, 6), treadM); r.rotation.z = Math.PI / 2; r.position.set(0, topY(z), z); pedal.add(r); }
+      const bump = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.12, 3, 10), treadM); bump.rotation.z = Math.PI / 2; bump.position.set(0, 0.03, 0.17); pedal.add(bump);
+      const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.012, 14), new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.4 })); btn.rotation.z = Math.PI / 2; btn.position.set(0.1, 0.05, -0.02); pedal.add(btn);
+    }
+    const pbase = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 0.03, 20), tmM); pbase.scale.z = 1.5; pbase.position.set(-0.14, 0.375, 2.1); boat.add(pbase);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-0.14, 0.39, 2.24), new THREE.Vector3(-0.2, 0.375, 2.4), new THREE.Vector3(-0.38, 0.375, 2.55), new THREE.Vector3(-0.52, 0.4, 2.68)]), 16, 0.007, 6), tmM); boat.add(cable);
   }
   // shallow-water anchors on the transom and navigation lights
   const poleM = new THREE.MeshPhysicalMaterial({ color: 0x0e0f12, roughness: 0.3, metalness: 0.4, clearcoat: 0.8 });
