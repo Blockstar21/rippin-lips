@@ -2321,9 +2321,9 @@ function updateCamera(dt) {
     } else {
     // he reaches down, lips the fish and swings it up out of the water for the photo
     const hk = clamp((G.catchT || 9) / 0.75, 0, 1), he = hk * hk * (3 - 2 * hk);
-    f.pos.copy(aw).addScaledVector(UP, 1.35).addScaledVector(d, 0.55);
+    f.pos.copy(aw).addScaledVector(UP, 1.35).addScaledVector(d, 0.42 + f.lm * 0.1); // held in close for the photo, head lifted a touch
     if (hk < 1 && G.landFrom) { f.pos.lerpVectors(G.landFrom, f.pos.clone(), he); f.pos.y += Math.sin(hk * Math.PI) * 0.35; }
-    f.yaw = Math.atan2(-r.x, -r.z) + Math.sin(t * 0.8) * 0.15 + Math.sin(t * 17) * 0.35 * (1 - hk); f.pitch = Math.sin(t * 13) * 0.25 * (1 - hk); f.syncMesh(); f.mesh.visible = true;
+    f.yaw = Math.atan2(-r.x, -r.z) + Math.sin(t * 0.8) * 0.15 + Math.sin(t * 17) * 0.35 * (1 - hk); f.pitch = Math.sin(t * 13) * 0.25 * (1 - hk) - 0.12 * he + Math.sin(t * 0.6) * 0.03 * he; f.syncMesh(); f.mesh.visible = true;
     if (hk < 1 && G.catchT < 0.05) splash(G.landFrom, 0.5 + f.lm * 0.4);
     pos.copy(f.pos).addScaledVector(d, 0.3 + f.lm * 0.85).addScaledVector(r, 0.12).addScaledVector(UP, -0.02); look.copy(f.pos).addScaledVector(UP, 0.03); k = 4;
     }
