@@ -1471,6 +1471,31 @@ export function buildBoat() {
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.18), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
   screen.position.set(0.55, 1.13, -0.38); screen.rotation.set(-0.55, Math.PI, 0); screen.translateZ(0.027); boat.add(screen);
   const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.015, 8, 24), seatM); wheel.position.set(0.5, 1.15, -0.55); wheel.rotation.x = -0.7; boat.add(wheel);
+  { // wheel detail: a centre hub with three spokes; switches, a throttle and a glove box
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.03, 18), dashM); hub.rotation.x = Math.PI / 2; wheel.add(hub);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.03, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), bezelM); cap.rotation.x = Math.PI / 2; cap.position.z = 0.012; wheel.add(cap);
+    for (let k = 0; k < 3; k++) {
+      const a = -Math.PI / 2 + k * Math.PI * 2 / 3, sp = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.085, 4, 8), seatM);
+      sp.position.set(Math.cos(a) * 0.078, Math.sin(a) * 0.078, 0); sp.rotation.z = a + Math.PI / 2; wheel.add(sp);
+    }
+    // rocker switch panel on the driver's dash, left of the gauges
+    const swM = new THREE.MeshStandardMaterial({ color: 0x1c1d21, roughness: 0.4 }), ledM = new THREE.MeshBasicMaterial({ color: 0x4cff7a });
+    const panel = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.012, 0.07, 2, 0.005), dashM); panel.position.set(0.31, 1.025, -0.47); panel.rotation.x = -0.36; boat.add(panel);
+    for (let k = 0; k < 5; k++) {
+      const r = new THREE.Mesh(new RoundedBoxGeometry(0.026, 0.016, 0.042, 2, 0.006), swM); r.position.set(0.25 + k * 0.032, 1.033, -0.468); r.rotation.x = -0.36 + (k % 2 ? 0.25 : -0.25); boat.add(r);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.004, 0.006), ledM); led.position.set(0.25 + k * 0.032, 1.044, -0.455); led.rotation.x = -0.36; boat.add(led);
+    }
+    // throttle and shift binnacle on the outboard side of the driver's pod: a rounded box, a curved lever and a black knob
+    const bin = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.15, 0.16, 3, 0.03), dashM); bin.position.set(0.93, 0.83, -0.42); boat.add(bin);
+    const lever = new THREE.Group(); lever.position.set(0.97, 0.86, -0.42); lever.rotation.x = 0.45; boat.add(lever);
+    const lc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.025, 0.07, 0), new THREE.Vector3(0.03, 0.15, 0.01), new THREE.Vector3(0.02, 0.21, 0.03)]);
+    lever.add(new THREE.Mesh(new THREE.TubeGeometry(lc, 12, 0.009, 8), bezelM));
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.028, 16, 10), dashM); knob.scale.set(1.25, 0.8, 1); knob.position.set(0.02, 0.22, 0.03); lever.add(knob);
+    boat.userData.throttle = lever;
+    // glove box door on the passenger pod, facing the seat: a raised moulded lid with a chrome latch
+    const gb = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.22, 0.02, 3, 0.008), flake); gb.position.set(-0.55, 0.66, -0.548); gb.scale.z = 1; boat.add(gb);
+    const latch = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.022, 0.016, 2, 0.006), bezelM); latch.position.set(-0.55, 0.74, -0.561); boat.add(latch);
+  }
   // bow graph: a second fish finder on a swivel mount by the trolling motor, angled up at the angler on the front deck
   const bowScreen = (() => {
     const g = new THREE.Group(); g.position.set(-0.32, 0.37, 2.42); boat.add(g);
@@ -1518,20 +1543,44 @@ export function buildBoat() {
     sh.moveTo(-w + r, -d); sh.lineTo(w - r, -d); sh.quadraticCurveTo(w, -d, w, -d + r); sh.lineTo(w, d - r); sh.quadraticCurveTo(w, d, w - r, d); sh.lineTo(-w + r, d); sh.quadraticCurveTo(-w, d, -w, d - r); sh.lineTo(-w, -d + r); sh.quadraticCurveTo(-w, -d, -w + r, -d);
     const g = new THREE.ExtrudeGeometry(sh, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 4, curveSegments: 8, steps: 1 });
     g.rotateX(-Math.PI / 2); const p = g.attributes.position;
-    for (let k = 0; k < p.count; k++) { const x = p.getX(k), y = p.getY(k), z = p.getZ(k); if (y > 0.03) p.setY(k, y - 0.025 * (1 - (x / 0.27) ** 2) * (1 - ((z - 0.02) / 0.27) ** 2) + (z > 0.12 ? (z - 0.12) * 0.25 : 0)); }
+    for (let k = 0; k < p.count; k++) { const x = p.getX(k), y = p.getY(k), z = p.getZ(k); if (y > 0.03) p.setY(k, y - 0.025 * (1 - (x / 0.27) ** 2) * (1 - ((z - 0.02) / 0.27) ** 2) + (z > 0.12 ? (z - 0.12) * 0.25 : 0) + 0.024 * Math.pow(Math.min(1, Math.abs(x) / 0.25), 4)); }
     g.computeVertexNormals(); return g;
   })();
+  // seat back: a wrapped shell with rounded shoulders, a lumbar swell, a top that rolls back and side wings that hug the ribs
+  const shapeBack = (g, pleat) => {
+    g.rotateX(-Math.PI / 2); g.translate(0, 0, 0.37);
+    const p = g.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      const x = p.getX(k), h = p.getY(k), z = p.getZ(k), v = Math.min(1, Math.max(0, h / 0.36)), xn = Math.min(1, Math.abs(x) / 0.4);
+      const sm = v * v * (3 - 2 * v), top = sm * sm;
+      let hh = h * (1 - 0.24 * xn * xn * top) - 0.05 * Math.pow(xn, 4) * top;
+      // radial direction toward the sitter (the arc's centre sits in front of the seat)
+      const dx = -x, dz = 0.37 - z, dl = Math.hypot(dx, dz) || 1;
+      let push = 0.022 * Math.sin(Math.PI * Math.min(1, v * 1.15)) * (1 - xn * xn) - 0.035 * v * v + 0.025 * Math.max(0, xn - 0.6) / 0.4 * (0.4 + 0.6 * Math.sin(Math.PI * v));
+      if (pleat && dl < 0.335) push += 0.0045 * Math.pow(Math.abs(Math.sin(hh * Math.PI / 0.052)), 0.5);
+      p.setXYZ(k, x + dx / dl * push, hh, z + dz / dl * push);
+    }
+    g.computeVertexNormals(); return g;
+  };
   const backG = (() => {
     const sh = new THREE.Shape(), R0 = 0.34, R1 = 0.4, a0 = Math.PI / 2 - 0.72, a1 = Math.PI / 2 + 0.72;
     sh.absarc(0, 0, R1, a0, a1, false); sh.absarc(0, 0, R0, a1, a0, true);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 4, curveSegments: 16, steps: 1 });
-    g.rotateX(-Math.PI / 2); g.translate(0, 0, 0.37); g.computeVertexNormals(); return g;
+    return shapeBack(new THREE.ExtrudeGeometry(sh, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 4, curveSegments: 14, steps: 6 }), false);
   })();
+  // pleated insert panel in a lighter grey, stitched into the front of the back
+  const insertG = (() => {
+    const sh = new THREE.Shape(), R0 = 0.327, R1 = 0.337, a0 = Math.PI / 2 - 0.46, a1 = Math.PI / 2 + 0.46;
+    sh.absarc(0, 0, R1, a0, a1, false); sh.absarc(0, 0, R0, a1, a0, true);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.24, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.006, bevelSegments: 1, curveSegments: 12, steps: 14 });
+    g.translate(0, 0, 0.05); return shapeBack(g, true);
+  })();
+  const insertM = seatM.clone(); insertM.color.setHex(0x565c66); insertM.roughness = 0.7;
   const pedM = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.9, roughness: 0.25 });
   for (const [x, z] of [[0.55, -1.05], [-0.55, -1.05], [0, -2.25], [0, 1.6]]) {
     const seat = new THREE.Group(); seat.position.set(x, 0, z); if (z < -2) seat.rotation.y = Math.PI; boat.add(seat); // driver and bow seats face forward, the stern seat faces aft
     const c = new THREE.Mesh(cushG, seatM); c.position.y = 0.8; seat.add(c);
     const b = new THREE.Mesh(backG, seatM); b.position.set(0, 0.93, -0.22); b.rotation.x = -0.12; seat.add(b);
+    const ins = new THREE.Mesh(insertG, insertM); ins.position.copy(b.position); ins.rotation.copy(b.rotation); seat.add(ins);
     const pipe = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.008, 5, 36), stripeM); pipe.scale.set(1, 0.95, 1); pipe.rotation.x = Math.PI / 2; pipe.position.y = 0.86; seat.add(pipe);
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.46, 12), pedM); p.position.y = 0.57; seat.add(p);
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.03, 20), pedM); foot.position.y = 0.385; seat.add(foot);

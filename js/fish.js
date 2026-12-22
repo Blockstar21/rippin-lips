@@ -240,6 +240,7 @@ const PED = { lmb: 0.3, smb: 0.3, pike: 0.42, musky: 0.42, wall: 0.33, perch: 0.
 const MOUTH_T = (sp) => (['lmb', 'grouper', 'snapper', 'cuda', 'pike', 'musky'].includes(sp.id) ? 0.12 : 0.075);
 const JAW = { snapper: 0.02, grouper: 0.03, cuda: 0.03, aj: 0.02, lmb: 0.022, smb: 0.022, pike: 0.03, musky: 0.03, wall: 0.018, cat: 0.01, perch: 0.012, crap: 0.02 };
 let LITE = false;
+const GILL_T = (sp) => (['pike', 'musky', 'cat'].includes(sp.id) ? 0.17 : sp.salt ? 0.2 : 0.22);
 function fishGeometry(sp) {
   const plan = PLAN[sp.id] || PLAN.lmb;
   const rings = LITE ? 40 : 64, seg = LITE ? 24 : 36;
@@ -261,7 +262,7 @@ function fishGeometry(sp) {
   for (let r = 0; r <= rings; r++) {
     const T = Math.pow(r / rings, 1.25); // denser rings at the head, where the shape changes fastest
     const e = r === 0 ? 0 : 1, hw = halfW(T) * e, ht = topY(T) * e, hb = botY(T) * e;
-    const jaw = (JAW[sp.id] || 0) * Math.max(0, 1 - T / 0.1);
+    const jaw = (JAW[sp.id] || 0) * Math.max(0, 1 - T / 0.1), ar = r > 1 ? 1 : 0;
     for (let s = 0; s <= seg; s++) {
       const ph = s / seg * Math.PI * 2, cy = -Math.cos(ph), sx = Math.sin(ph);
       // super-ellipse cross-section: a little boxier than an oval, like a real flank
@@ -270,7 +271,10 @@ function fishGeometry(sp) {
       const lowJaw = Math.max(0, -cy) * jaw;
       // mouth: a crease along the jaw line from the snout back under the eye
       const mouth = T < MOUTH_T(sp) ? Math.exp(-(((ay + 0.12) / 0.09) ** 2)) * (1 - T / MOUTH_T(sp)) : 0;
-      B.p.push(ax * hw * (1 - mouth * 0.32), y - lowJaw * 0.3 - mouth * sp.H * 0.012, zAt(T) + lowJaw);
+      // gill cover: the plate swells a little and ends in a soft raised edge that sweeps back round the cheek
+      const Tg = GILL_T(sp) + 0.035 * (1 - ay * ay) - 0.01 * Math.max(0, -ay), gm = (1 - sstep(0.55, 0.95, ay)) * (ar > 0 ? 1 : 0);
+      const gill = gm * (0.05 * sstep(Tg - 0.07, Tg - 0.008, T) * (1 - sstep(Tg - 0.008, Tg + 0.006, T)) - 0.02 * sstep(Tg, Tg + 0.012, T) * (1 - sstep(Tg + 0.012, Tg + 0.04, T)));
+      B.p.push(ax * hw * (1 - mouth * 0.32) * (1 + gill), y * (1 + gill * 0.6) - lowJaw * 0.3 - mouth * sp.H * 0.012, zAt(T) + lowJaw);
       B.u.push(T, s / seg);
     }
   }

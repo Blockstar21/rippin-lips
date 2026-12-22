@@ -615,8 +615,9 @@ export async function upgradeWorld(world, scene, ctx) {
     };
     // both hands on the wheel while he drives
     angler.userData.driveHands = (l, r) => { armIK('l', l, 0.5, -0.8, -0.2, 0.9); armIK('r', r, -0.5, -0.8, -0.2, 0.9); };
-    // hero shot: right hand lips the fish, left hand cradles its belly
-    angler.userData.holdFish = (mouth, belly) => { armIK('r', mouth, -0.5, -0.9, -0.2, curlSign * 0.8); armIK('l', belly, 0.6, -0.8, -0.3, curlSign * 0.45); };
+    const twistW = (sd, ang) => { const l = bones['lowerarm_' + sd], h = bones['hand_' + sd]; if (!l || !h) return; l.getWorldPosition(E); h.getWorldPosition(H); rotW(h, H.clone().sub(E).normalize(), ang); };
+    // hero shot: thumb over the lower jaw and fingers under it, the other palm turned up under the belly
+    angler.userData.holdFish = (mouth, belly) => { armIK('r', mouth, -0.5, -0.9, -0.2, 0); twistW('r', -1.2); fist('r', curlSign * 0.8); armIK('l', belly, 0.6, -0.8, -0.3, 0); twistW('l', 1.5); fist('l', curlSign * 0.45); };
     angler.userData.pose('aim', 0, 1);
     window.__anglerOK = true;
   })().catch((e) => {
