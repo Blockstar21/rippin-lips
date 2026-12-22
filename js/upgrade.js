@@ -1,7 +1,7 @@
 // Swaps the drawn stand-ins for photo-scanned assets once they have loaded.
 import * as THREE from 'three';
 import { loadTex, loadGLB, loadTrees } from './assets.js';
-import { patchUnderwater, heightAt, bankXZ, bankDist, rng, fbm, bakeGroup } from './world.js';
+import { patchUnderwater, heightAt, bankXZ, bankDist, rng, fbm, bakeGroup, U } from './world.js';
 import { makeForest } from './impostor.js';
 
 const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), e3 = new THREE.Euler();
@@ -107,6 +107,22 @@ export function detailAngler(model) {
       // the cloth already has its own normal map: tile the weave on top through the shader
       m.onBeforeCompile = (sh) => {
         sh.uniforms.uWeave = { value: t }; sh.uniforms.uWeaveRep = { value: kind === 'denim' ? 70 : 55 };
+        if (kind === 'denim') { // worn jeans: faded on the front of the thighs and knees, whisker creases at the hip, darker where they stack on the boots
+          sh.vertexShader = 'varying vec3 vJean;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvJean = position;');
+          sh.fragmentShader = 'varying vec3 vJean;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          { vec3 b = vJean; float front = smoothstep(0.0, 0.07, b.z);
+            float wear = front * (exp(-pow((b.y - 0.54) / 0.06, 2.0)) * 0.9 + exp(-pow((b.y - 0.72) / 0.12, 2.0)) * 0.6);
+            float whisk = front * exp(-pow((b.y - 0.86) / 0.035, 2.0)) * step(0.55, fract(abs(b.x) * 55.0 + b.y * 20.0)) * step(0.05, abs(b.x));
+            float stack = 1.0 - smoothstep(0.1, 0.2, b.y);
+            diffuseColor.rgb *= 1.0 + 0.32 * wear + 0.25 * whisk - 0.25 * stack; }`);
+        }
+        if (kind === 'canvas') { // the jacket's hem lifts and ripples in the breeze; sleeves and shoulders stay put
+          sh.uniforms.uTime = U.uTime;
+          sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          { float hem = (1.0 - smoothstep(0.8, 0.98, position.y)) * (1.0 - smoothstep(0.2, 0.27, abs(position.x)));
+            float fl = sin(uTime * 5.3 + position.x * 18.0 + position.z * 11.0) * 0.6 + sin(uTime * 8.7 + position.x * 31.0 - position.z * 7.0) * 0.4;
+            transformed += objectNormal * hem * (0.006 + 0.006 * fl); }`);
+        }
         sh.fragmentShader = 'uniform sampler2D uWeave; uniform float uWeaveRep;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           #ifdef USE_UV
@@ -114,7 +130,7 @@ export function detailAngler(model) {
             vec3 T = normalize(dpx * ty.y - dpy * tx.y), Bt = normalize(cross(normal, T)); normal = normalize(normal + (T * wv.x + Bt * wv.y) * 0.35); }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'weave-' + kind; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'weave-' + kind + (kind === 'canvas' ? '-hem' : kind === 'denim' ? '-worn' : ''); m.needsUpdate = true;
     }
     if (/Cloth_boots/.test(m.name) && o.isSkinnedMesh) {
       // boots: a gum rubber sole with a tread edge, a pale welt stitch above it and scuffed toes, read from the bind pose
@@ -134,7 +150,14 @@ export function detailAngler(model) {
     if (m.name === 'Skin' && o.isSkinnedMesh) {
       m.roughness = 0.55;
       m.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader
+        // a day's stubble on the jaw, chin and upper lip, picked out in the bind pose so it rides with the face
+        sh.vertexShader = 'varying vec3 vSkinB;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinB = position;');
+        sh.fragmentShader = 'varying vec3 vSkinB;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          { vec3 b = vSkinB; float face = smoothstep(1.43, 1.46, b.y) * (1.0 - smoothstep(1.505, 1.515, b.y)) * smoothstep(0.0, 0.04, b.z);
+            float lips = (1.0 - smoothstep(0.022, 0.03, abs(b.x))) * smoothstep(1.476, 1.482, b.y) * (1.0 - smoothstep(1.502, 1.508, b.y)) * step(0.1, b.z);
+            float h = fract(sin(dot(floor(b * 1400.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float st = face * (1.0 - lips) * (0.55 + 0.45 * h);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.64, 0.68), st * 0.55); }`)
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           // light bleeding through skin: a warm glow along the edge of shadow
           #if NUM_DIR_LIGHTS > 0
@@ -142,7 +165,7 @@ export function detailAngler(model) {
             reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.16, 0.08) * directionalLights[0].color * smoothstep(-0.35, 0.15, nl) * (1.0 - smoothstep(0.15, 0.6, nl)) * 0.35; }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'skin-detail'; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'skin-detail-stubble'; m.needsUpdate = true;
     }
   });
 }
@@ -151,6 +174,36 @@ export function detailAngler(model) {
 // shoulders, a waist belt and the inflator pouch. Each piece borrows the skin weights of the nearest
 // point on the body so it bends and twists with him.
 // Belt gear: a rag towel tucked in the right back pocket and a pliers sheath on the right hip, riding on the pelvis.
+// A rain hood rolled down onto his upper back, hanging from the collar with a rim and drawcord, riding on the upper spine.
+export function dressHood(model) {
+  model.updateMatrixWorld(true);
+  const sp3 = model.getObjectByName('spine_03'), nk = model.getObjectByName('neck_01'); if (!sp3 || !nk) return;
+  let jacket = null; model.traverse((o) => { if (o.isSkinnedMesh && /jacket/i.test(o.material.name || '')) jacket = o; }); if (!jacket) return;
+  const v = new THREE.Vector3(), P = jacket.geometry.attributes.position, back = new Map();
+  for (let k = 0; k < P.count; k++) { v.fromBufferAttribute(P, k).applyMatrix4(jacket.matrixWorld); if (Math.abs(v.x) < 0.06 && v.z < 0) { const b = Math.round(v.y * 50); back.set(b, Math.min(back.get(b) ?? 9, v.z)); } }
+  const neckY = nk.getWorldPosition(new THREE.Vector3()).y, top = neckY + 0.01;
+  const bz = (y) => { const b = Math.round(y * 50); for (let d = 0; d < 6; d++) { if (back.has(b - d)) return back.get(b - d); if (back.has(b + d)) return back.get(b + d); } return -0.1; };
+  if (!back.size) return;
+  const NU = 14, NV = 10, pos = [], idx = [];
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
+    const u = i / NU * 2 - 1, t = j / NV, w = 0.092 * Math.sqrt(Math.max(0, 1 - Math.pow(t, 2.6))), y = top - t * 0.21;
+    pos.push(u * w, y, bz(y) - 0.012 - 0.03 * Math.sin(Math.PI * Math.min(1, t * 1.1)) * (1 - u * u) + u * u * 0.012 * (1 - t));
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const hoodM = new THREE.MeshStandardMaterial({ color: 0x6a5838, roughness: 0.92, side: THREE.DoubleSide }), grp = new THREE.Group();
+  grp.add(new THREE.Mesh(g, hoodM));
+  // the rim of the hood opening and the cord through it
+  const rim = []; for (let i = 0; i <= 16; i++) { const u = i / 16 * 2 - 1, y = top - 0.012 - 0.025 * (1 - u * u); rim.push(new THREE.Vector3(u * 0.092, y, bz(y) - 0.016 + u * u * 0.012)); }
+  grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim), 24, 0.008, 6), hoodM));
+  const cordM = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.8 });
+  for (const sx of [-1, 1]) { const y0 = top - 0.012, pts = [new THREE.Vector3(sx * 0.09, y0, bz(y0) - 0.02), new THREE.Vector3(sx * 0.085, y0 - 0.05, bz(y0 - 0.05) - 0.03), new THREE.Vector3(sx * 0.08, y0 - 0.09, bz(y0 - 0.09) + 0.035)]; grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 8, 0.0025, 4), cordM)); }
+  for (const o of grp.children) o.castShadow = true;
+  sp3.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(sp3.matrixWorld).invert();
+  for (const o of grp.children.slice()) { o.updateMatrix(); o.matrix.premultiply(inv); o.matrix.decompose(o.position, o.quaternion, o.scale); sp3.add(o); }
+}
+
 export function dressGear(model) {
   model.updateMatrixWorld(true);
   const pel = model.getObjectByName('pelvis'); if (!pel) return;
@@ -237,13 +290,18 @@ export function dressPFD(model) {
   parts.push([belt, strapM]);
   // inflator pouch on the right hip with its yellow pull tab
   const hipA = side > 0 ? -0.5 : 0.5, hp = ring[Math.round(((hipA / (Math.PI * 2)) + 1) % 1 * 28) % 28];
-  const pouch = new THREE.BoxGeometry(0.075, 0.06, 0.035, 2, 2, 2);
-  { const P = pouch.attributes.position; for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k), z = P.getZ(k); const r = 1 - 0.18 * (Math.abs(x) / 0.0375) * (Math.abs(y) / 0.03); P.setXYZ(k, x * r, y * r, z); } pouch.computeVertexNormals(); }
+  // a soft padded pouch: a squashed pillow, fuller at the bottom where the folded bladder sits, flat against the belt
+  const pouch = new THREE.SphereGeometry(1, 20, 14);
+  { const P = pouch.attributes.position; for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k), z = P.getZ(k); const sq = (q, e) => Math.sign(q) * Math.pow(Math.abs(q), e);
+      P.setXYZ(k, sq(x, 0.7) * 0.04, sq(y, 0.75) * 0.031 * (y < 0 ? 1.08 : 1), (z < 0 ? z * 0.35 : z) * 0.022); } pouch.computeVertexNormals(); }
   const ang = Math.atan2(hp.x - cx, hp.z - cz);
   pouch.rotateY(ang); pouch.translate(hp.x + Math.sin(ang) * 0.015, waistY - 0.005, hp.z + Math.cos(ang) * 0.015);
   parts.push([pouch, trimM]);
-  const tab = new THREE.BoxGeometry(0.012, 0.045, 0.006); tab.rotateY(ang); tab.translate(hp.x + Math.sin(ang) * 0.036 + Math.cos(ang) * 0.02, waistY - 0.04, hp.z + Math.cos(ang) * 0.036 - Math.sin(ang) * 0.02);
-  parts.push([tab, tabM]);
+  // pull cord: a short webbing strap ending in a teardrop toggle
+  const tx = hp.x + Math.sin(ang) * 0.036 + Math.cos(ang) * 0.02, tz = hp.z + Math.cos(ang) * 0.036 - Math.sin(ang) * 0.02;
+  const tab = new THREE.CapsuleGeometry(0.005, 0.03, 2, 8); tab.scale(1.4, 1, 0.45); tab.rotateY(ang); tab.translate(tx, waistY - 0.038, tz); parts.push([tab, tabM]);
+  const tog = new THREE.SphereGeometry(0.009, 12, 8); { const P = tog.attributes.position; for (let k = 0; k < P.count; k++) { const y = P.getY(k); P.setY(k, y * (y < 0 ? 1.6 : 1)); P.setX(k, P.getX(k) * (1 - Math.max(0, y) * 40)); } tog.computeVertexNormals(); }
+  tog.rotateY(ang); tog.translate(tx, waistY - 0.064, tz); parts.push([tog, tabM]);
   // skin every piece to the nearest body vertex
   const J = body.geometry.attributes.skinIndex, W = body.geometry.attributes.skinWeight;
   const inv = body.matrixWorld.clone().invert();
@@ -542,6 +600,7 @@ export async function upgradeWorld(world, scene, ctx) {
     try { dressPFD(model); } catch (e) { console.warn('life jacket skipped', e); }
     try { detailAngler(model); } catch (e) { console.warn('skin detail skipped', e); }
     try { dressGear(model); } catch (e) { console.warn('belt gear skipped', e); }
+    try { dressHood(model); } catch (e) { console.warn('hood skipped', e); }
     angler.add(model);
     const B = (n) => model.getObjectByName(n);
     const bones = ['upperarm_r', 'lowerarm_r', 'hand_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r'].reduce((o, n) => (o[n] = B(n), o), {});
@@ -573,7 +632,7 @@ export async function upgradeWorld(world, scene, ctx) {
     angler.userData.handR = grip;
     let raise = 0, fight = 0; const baseY = model.position.y;
     // body motion: wind-up and follow-through on the cast, leaning back into a fish, and a little breathing at rest
-    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0;
+    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0, castShift = 0;
     const qAx = new THREE.Quaternion(), qPar = new THREE.Quaternion(), tAx = new THREE.Vector3();
     const tilt = (bn, x, y, a) => {
       const b = bones[bn]; if (!b || Math.abs(a) < 1e-4) return;
@@ -630,6 +689,9 @@ export async function upgradeWorld(world, scene, ctx) {
       const idle = mode === 'aim' || mode === 'drive' || (mode === 'retrieve' && fight < 0.1);
       sway += ((idle ? Math.sin(clock * 0.45) * 0.022 : 0) - sway) * Math.min(1, dt * 2); model.position.x = sway;
       if (idle) { tilt('spine_01', 0, 1, Math.sin(clock * 0.45) * 0.04); }
+      // casting: the hips rock back onto the rear foot as he loads the rod, then drive forward through the release; the feet stay planted
+      const csT = mode === 'charge' ? -0.045 * power : mode === 'flight' ? 0.055 * Math.exp(-modeT * 2.0) : 0;
+      castShift += (csT - castShift) * Math.min(1, dt * (mode === 'flight' ? 12 : 6)); model.position.z = castShift;
       // breathing: the chest lifts and settles, quicker and deeper while he fights a fish; the neck takes it back out so the head stays steady
       breathPh += dt * Math.PI * 2 * (0.24 + fight * 0.22); const br = Math.max(0, Math.sin(breathPh)) * (0.018 + fight * 0.02);
       tilt('spine_03', 1, 0, -br); tilt('neck_01', 1, 0, br * 0.8);
@@ -648,8 +710,8 @@ export async function upgradeWorld(world, scene, ctx) {
         aim('calf_l', 'foot_l', V(0.05, -1, -0.05 - fl(Math.cos(ph)))); aim('calf_r', 'foot_r', V(-0.05, -1, -0.05 - fl(-Math.cos(ph))));
         model.position.y += Math.abs(Math.cos(ph)) * 0.025 * wk;
       } else {
-      aim('thigh_l', 'calf_l', Lp(V(0.08 + wide, -1, 0.06 + bend), V(0.14, -0.3, 1))); aim('thigh_r', 'calf_r', Lp(V(-0.08 - wide, -1, 0.06 + bend), V(-0.14, -0.3, 1)));
-      aim('calf_l', 'foot_l', Lp(V(0.05 + wide * 0.3, -1, -0.05 - bend * 0.9), V(0.06, -1, 0.12))); aim('calf_r', 'foot_r', Lp(V(-0.05 - wide * 0.3, -1, -0.05 - bend * 0.9), V(-0.06, -1, 0.12)));
+      aim('thigh_l', 'calf_l', Lp(V(0.08 + wide, -1, 0.06 + bend - castShift * 1.1), V(0.14, -0.3, 1))); aim('thigh_r', 'calf_r', Lp(V(-0.08 - wide, -1, 0.06 + bend - castShift * 1.1), V(-0.14, -0.3, 1)));
+      aim('calf_l', 'foot_l', Lp(V(0.05 + wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1), V(0.06, -1, 0.12))); aim('calf_r', 'foot_r', Lp(V(-0.05 - wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1), V(-0.06, -1, 0.12)));
       }
       const up = fight * 0.55;
       // follow-through: after the release the casting arm drives forward and down toward the target
@@ -678,6 +740,7 @@ export async function upgradeWorld(world, scene, ctx) {
       if (k) fist(sd, k);
     };
     angler.userData.leftHand = (target) => armIK('l', target, 0.45, -0.9, -0.1);
+    angler.userData.headBone = bones.head;
     // a foot on the trolling motor pedal: two-bone leg IK with the knee pointing forward
     angler.userData.footOn = (sd, target, k = 1) => {
       const u = bones['thigh_' + sd], l = bones['calf_' + sd], h = bones['foot_' + sd]; if (!u || !l || !h || k <= 0.01) return;

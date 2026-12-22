@@ -716,6 +716,7 @@ function updateBubbles(dt) {
 }
 
 // water dripping off a fish held up for the photo
+const capTug = { next: 18, t: -1 }, graphGlance = { next: 9, t: -1 };
 let dripT = 0;
 function updateDrips(dt) {
   if (!((G.mode === 'catch') || (G.mode === 'keep' && G.keep && G.keep.stage !== 'well') || (G.mode === 'release' && G.rel && G.rel.t < 1.0)) || !G.hooked) return;
@@ -2167,6 +2168,12 @@ function updateRod(dt) {
     let look = null;
     if ((G.mode === 'fight' || G.mode === 'release' || G.mode === 'keep') && G.hooked) look = G.hooked.pos; else if (L.state === 'water' || L.state === 'flight') look = L.pos;
     else if (G.mode === 'aim' || G.mode === 'charge') look = rodTip.clone().addScaledVector(dir, 18).setY(0);
+    // every so often he glances down at the bow graph to check depth and fish, then back out to the water
+    const bs = boat.userData.bowScreen;
+    if (bs && (G.mode === 'aim' || G.mode === 'retrieve') && !G.F) {
+      if (graphGlance.t < 0) { graphGlance.next -= dt; if (graphGlance.next < 0) { graphGlance.t = 0; graphGlance.next = 12 + Math.random() * 14; } }
+      else { graphGlance.t += dt; if (graphGlance.t < 1.3) look = bs.getWorldPosition(new V3()); else graphGlance.t = -1; }
+    } else graphGlance.t = -1;
     angler.userData.look = look;
     angler.userData.castKind = G.castKind;
     angler.userData.tension = G.mode === 'fight' && G.F ? clamp(G.F.Td / Math.max(1, G.drag), 0, 1.4) : 0;
@@ -2208,7 +2215,17 @@ function updateRod(dt) {
     const cranking = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary;
     crankA += cranking ? dt * (6 + REEL[G.reel - 1] * 9) : 0; crankK += ((cranking ? 1 : 0) - crankK) * Math.min(1, dt * 8);
     const ax2 = new V3().crossVectors(d0, right).normalize();
-    angler.userData.leftHand(rodBase.clone().addScaledVector(d0, 0.1).addScaledVector(UP, -0.03).addScaledVector(right, 0.05 * crankK).addScaledVector(ax2, Math.sin(crankA) * 0.045 * crankK).addScaledVector(d0, Math.cos(crankA) * 0.045 * crankK));
+    const reelT = rodBase.clone().addScaledVector(d0, 0.1).addScaledVector(UP, -0.03).addScaledVector(right, 0.05 * crankK).addScaledVector(ax2, Math.sin(crankA) * 0.045 * crankK).addScaledVector(d0, Math.cos(crankA) * 0.045 * crankK);
+    // now and then, while he waits to cast, he reaches up and tugs the brim of his cap down against the glare
+    const hb = angler.userData.headBone;
+    if (G.mode === 'aim' && hb && !((angler.userData.walkK || 0) > 0.2)) { capTug.next -= dt; if (capTug.next < 0 && capTug.t < 0) { capTug.t = 0; capTug.next = 25 + Math.random() * 25; } }
+    if (capTug.t >= 0) {
+      capTug.t += dt; const w = G.mode === 'aim' ? Math.sin(Math.min(1, capTug.t / 1.9) * Math.PI) : 0; if (capTug.t > 1.9 || G.mode !== 'aim') capTug.t = -1;
+      const hp = hb.getWorldPosition(new V3()), fw = new V3(Math.sin(angler.rotation.y + B.heading), 0, Math.cos(angler.rotation.y + B.heading));
+      const brim = hp.addScaledVector(fw, 0.15).addScaledVector(UP, 0.07 - Math.max(0, Math.sin(capTug.t * 7)) * 0.015 * w);
+      reelT.lerp(brim, w * w * (3 - 2 * w));
+    }
+    angler.userData.leftHand(reelT);
   } }
   const castFlex = G.mode === 'flight' && L.flight && !L.flight.feather && L.flight.t < 0.55;
   if (castFlex) {
