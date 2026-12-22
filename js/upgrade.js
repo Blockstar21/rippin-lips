@@ -116,6 +116,21 @@ export function detailAngler(model) {
       };
       m.customProgramCacheKey = () => 'weave-' + kind; m.needsUpdate = true;
     }
+    if (/Cloth_boots/.test(m.name) && o.isSkinnedMesh) {
+      // boots: a gum rubber sole with a tread edge, a pale welt stitch above it and scuffed toes, read from the bind pose
+      m.roughness = 0.62;
+      m.onBeforeCompile = (sh) => {
+        sh.vertexShader = 'varying vec3 vBoot;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBoot = position;');
+        sh.fragmentShader = 'varying vec3 vBoot;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          { float sole = 1.0 - smoothstep(0.02, 0.024, vBoot.y), weltK = smoothstep(0.025, 0.027, vBoot.y) * (1.0 - smoothstep(0.029, 0.031, vBoot.y));
+            float tread = step(0.5, fract(vBoot.z * 160.0)) * (1.0 - smoothstep(0.004, 0.008, vBoot.y));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.29, 0.15) * (1.0 - tread * 0.35), sole);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.72, 0.6), weltK * 0.8 * step(0.0, sin(vBoot.z * 900.0)));
+            diffuseColor.rgb *= 1.0 - smoothstep(0.15, 0.21, vBoot.z) * (1.0 - sole) * 0.25; }`)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, 1.0 - smoothstep(0.02, 0.024, vBoot.y));');
+      };
+      m.customProgramCacheKey = () => 'boots-sole'; m.needsUpdate = true;
+    }
     if (m.name === 'Skin' && o.isSkinnedMesh) {
       m.roughness = 0.55;
       m.onBeforeCompile = (sh) => {
@@ -558,7 +573,7 @@ export async function upgradeWorld(world, scene, ctx) {
     angler.userData.handR = grip;
     let raise = 0, fight = 0; const baseY = model.position.y;
     // body motion: wind-up and follow-through on the cast, leaning back into a fish, and a little breathing at rest
-    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0;
+    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0;
     const qAx = new THREE.Quaternion(), qPar = new THREE.Quaternion(), tAx = new THREE.Vector3();
     const tilt = (bn, x, y, a) => {
       const b = bones[bn]; if (!b || Math.abs(a) < 1e-4) return;
@@ -615,6 +630,9 @@ export async function upgradeWorld(world, scene, ctx) {
       const idle = mode === 'aim' || mode === 'drive' || (mode === 'retrieve' && fight < 0.1);
       sway += ((idle ? Math.sin(clock * 0.45) * 0.022 : 0) - sway) * Math.min(1, dt * 2); model.position.x = sway;
       if (idle) { tilt('spine_01', 0, 1, Math.sin(clock * 0.45) * 0.04); }
+      // breathing: the chest lifts and settles, quicker and deeper while he fights a fish; the neck takes it back out so the head stays steady
+      breathPh += dt * Math.PI * 2 * (0.24 + fight * 0.22); const br = Math.max(0, Math.sin(breathPh)) * (0.018 + fight * 0.02);
+      tilt('spine_03', 1, 0, -br); tilt('neck_01', 1, 0, br * 0.8);
       const hk = Math.min(1, dt * 5); headY += (ty - headY) * hk; headP += (tp - headP) * hk;
       tilt('neck_01', 0, 1, headY * 0.45); tilt('head', 0, 1, headY * 0.55 + shake);
       tilt('neck_01', 1, 0, headP * 0.4); tilt('head', 1, 0, headP * 0.6);
