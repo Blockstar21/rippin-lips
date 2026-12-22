@@ -1,7 +1,7 @@
 // Rippin' Lips service worker: lets the game install as an app and load fast on repeat visits.
 // Game code and pages: network first (so updates show right away), cached copy when offline.
 // Pictures, models and the 3D engine: cached after the first load.
-const CACHE = 'rippin-lips-v110';
+const CACHE = 'rippin-lips-v117';
 self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

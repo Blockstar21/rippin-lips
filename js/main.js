@@ -716,7 +716,7 @@ function updateBubbles(dt) {
 }
 
 // water dripping off a fish held up for the photo
-const capTug = { next: 18, t: -1 }, graphGlance = { next: 9, t: -1 };
+const capTug = { next: 18, t: -1 }, graphGlance = { next: 9, t: -1 }, slimeWipe = { t: -1, last: '', pend: false }, hoodSt = { on: false, pendT: -1 };
 let dripT = 0;
 function updateDrips(dt) {
   if (!((G.mode === 'catch') || (G.mode === 'keep' && G.keep && G.keep.stage !== 'well') || (G.mode === 'release' && G.rel && G.rel.t < 1.0)) || !G.hooked) return;
@@ -1809,7 +1809,7 @@ function keepFishPose() {
   const wl = boat.userData.well, a = K.stage === 'well' ? K.a : 0, ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   const above = boat.localToWorld(new V3(wl.cx - 0.04, 0.5, wl.cz + 0.05)), inside = boat.localToWorld(new V3(wl.cx - 0.04, 0.25, wl.cz + 0.05));
   f.pos.copy(carry).lerp(above, ease((a - 0.4) / 0.6)).lerp(inside, ease((a - 1.05) / 0.6));
-  f.yaw = h + Math.PI / 2 + Math.sin(U.uTime.value * 9) * 0.08 * (1 - ease((a - 1) / 0.4)); f.pitch = 0; f.roll = 0;
+  f.yaw = h - Math.PI / 2 + Math.sin(U.uTime.value * 9) * 0.08 * (1 - ease((a - 1) / 0.4)); f.pitch = 0; f.roll = 0;
   f.syncMesh(); f.mesh.visible = true;
 }
 function startRelease(f) {
@@ -2161,6 +2161,16 @@ const tmpA = new V3(), tmpB = new V3();
 let crankA = 0, crankK = 0, wheelTurn = 0;
 function updateRod(dt) {
   if (VR && VR.active) VR.place(G, B); // put you on the deck before the rod and line are worked out, so they never lag your hand
+  // when the rain sets in he reaches up and pulls his hood over his cap, and pushes it back down once it stops
+  if (angler.userData.hoodUp) {
+    const want = !!G.weather.rain && wet.k > 0.12 && G.mode !== 'menu';
+    if (hoodSt.pendT >= 0) { hoodSt.pendT -= dt; if (hoodSt.pendT < 0) { hoodSt.on = !hoodSt.on; angler.userData.hoodUp(hoodSt.on); } }
+    else if (want !== hoodSt.on) {
+      if (G.mode === 'aim' && capTug.t < 0 && !((angler.userData.walkK || 0) > 0.2)) { capTug.t = 0; hoodSt.pendT = 0.85; }
+      else if (G.mode === 'drive') { hoodSt.on = want; angler.userData.hoodUp(want); }
+    }
+  }
+  if (slimeWipe.last !== G.mode) { if (G.mode === 'aim') slimeWipe.pend = slimeWipe.last === 'release' || slimeWipe.last === 'keep' || slimeWipe.last === 'catch'; else slimeWipe.pend = false; slimeWipe.last = G.mode; }
   const aw = bowWorld();
   const face = angler.rotation.y + B.heading;
   const dir = new V3(Math.sin(face), 0, Math.cos(face)), right = new V3(dir.z, 0, -dir.x);
@@ -2201,15 +2211,19 @@ function updateRod(dt) {
       ? f.pos.clone().addScaledVector(fw, -f.lm * 0.14).addScaledVector(UP, f.lm * 0.09).addScaledVector(angler.getWorldPosition(new V3()).sub(f.pos).setY(0).normalize(), 0.03)
       : f.pos.clone().addScaledVector(fw, -f.lm * 0.12).addScaledVector(UP, -f.lm * 0.125).addScaledVector(angler.getWorldPosition(new V3()).sub(f.pos).setY(0).normalize(), 0.05);
     angler.userData.holdFish(f.pos.clone().addScaledVector(fw, f.lm * 0.42).addScaledVector(UP, f.lm * 0.02), belly);
-  } else if (G.mode === 'keep' && angler.userData.driveHands) {
-    // hands back down at his sides once the fish is in the well
-    const sw = Math.sin((angler.userData.walkPh || 0)) * 0.12 * (angler.userData.walkK || 0);
-    angler.userData.driveHands(angler.localToWorld(new V3(-0.24, 0.86, 0.06 + sw)), angler.localToWorld(new V3(0.24, 0.86, 0.06 - sw)));
-} else if (G.mode === 'drive' && angler.userData.driveHands && boat.userData.wheel && !LAKE.salt && !((angler.userData.walkK || 0) > 0.3)) {
+  } else if (G.mode === 'keep' && (angler.userData.hangHands || angler.userData.driveHands)) {
+    // hands back down at his sides once the fish is in the well, hanging from his shoulders and swinging with his stride
+    const sw = Math.sin((angler.userData.walkPh || 0)) * 0.11 * (angler.userData.walkK || 0);
+    if (angler.userData.hangHands) angler.userData.hangHands(sw);
+    else angler.userData.driveHands(angler.localToWorld(new V3(-0.24, 0.86, 0.06 + sw)), angler.localToWorld(new V3(0.24, 0.86, 0.06 - sw)));
+} else if (G.mode === 'drive' && angler.userData.driveHands && boat.userData.wheel && !((angler.userData.walkK || 0) > 0.3)) {
     // the wheel may be merged into the hull, so place the grips from its own transform inside the boat
     const wh = boat.userData.wheel; wheelTurn += (-I.steer * 1.4 - wheelTurn) * Math.min(1, dt * 6);
     const wm = new THREE.Matrix4().compose(wh.position, new THREE.Quaternion().setFromEuler(new THREE.Euler(wh.rotation.x, wh.rotation.y, wheelTurn)), wh.scale).premultiply(boat.matrixWorld);
     angler.userData.driveHands(new V3(0.09, 0.09, 0.02).applyMatrix4(wm), new V3(-0.09, 0.09, 0.02).applyMatrix4(wm));
+  } else if (G.mode === 'drive' && angler.userData.hangHands) {
+    // walking to or from the console with the rod stowed: empty hands swing at his sides instead of gripping a rod that isn't there
+    angler.userData.hangHands(Math.sin((angler.userData.walkPh || 0)) * 0.11 * (angler.userData.walkK || 0));
   } else if (angler.userData.leftHand) { if (G.mode === 'charge' || G.mode === 'flight') angler.userData.leftHand(bowWorld().add(new V3(0, 0.95, 0)).addScaledVector(dir, 0.25).addScaledVector(right, -0.1)); else {
     // left hand on the reel: turns the handle in little circles while reeling
     const cranking = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary;
@@ -2224,6 +2238,19 @@ function updateRod(dt) {
       const hp = hb.getWorldPosition(new V3()), fw = new V3(Math.sin(angler.rotation.y + B.heading), 0, Math.cos(angler.rotation.y + B.heading));
       const brim = hp.addScaledVector(fw, 0.15).addScaledVector(UP, 0.07 - Math.max(0, Math.sin(capTug.t * 7)) * 0.015 * w);
       reelT.lerp(brim, w * w * (3 - 2 * w));
+    }
+    // after he lets a fish go or drops it in the livewell, he wipes the slime off his hand on the front of his jeans
+    if (slimeWipe.pend && G.mode === 'aim' && (angler.userData.walkK || 0) < 0.15) { slimeWipe.pend = false; slimeWipe.t = 0; } // once he is back on his feet at the bow
+    const tl = angler.userData.thighL, cl = angler.userData.calfL;
+    if (slimeWipe.t >= 0 && tl && cl) {
+      slimeWipe.t += dt; const u = slimeWipe.t / 1.9;
+      if (u >= 1 || G.mode !== 'aim' || (angler.userData.walkK || 0) > 0.2) slimeWipe.t = -1;
+      else {
+        const w = Math.sin(Math.PI * Math.min(1, u * 1.25)) ** 0.7 * (u < 0.8 ? 1 : 1 - (u - 0.8) / 0.2);
+        const fw = new V3(Math.sin(angler.rotation.y + B.heading), 0, Math.cos(angler.rotation.y + B.heading));
+        const thigh = tl.getWorldPosition(new V3()).lerp(cl.getWorldPosition(new V3()), 0.42 + Math.sin(slimeWipe.t * 11) * 0.09).addScaledVector(fw, 0.11);
+        reelT.lerp(thigh, Math.max(0, Math.min(1, w)));
+      }
     }
     angler.userData.leftHand(reelT);
   } }
