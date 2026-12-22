@@ -318,6 +318,31 @@ export function dressAngler(model) {
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.007, rz * 1.25), frameM);
     arm.position.set(c.x + sx * gr * Math.sin(0.98), gy + gh * 0.3, gz + gr * Math.cos(0.98) - rz * 0.6); arm.rotation.y = -sx * 0.06; grp.add(arm);
   }
+  // the back of the cap: six stitched panel seams, an arched opening over the hair with the snapback strap across it
+  {
+    const onCap = (th, ph, r = 1.012) => { const sy = Math.cos(th), sx2 = Math.sin(th) * Math.sin(ph), sz = Math.sin(th) * Math.cos(ph);
+      const y = sy * (1 - 0.12 * sy) - Math.max(0, -sz) * 0.1 * (1 - sy); return new THREE.Vector3(c.x + sx2 * cx * r, base + y * crownH * r, c.z + sz * cz * r); };
+    const seamM = new THREE.MeshStandardMaterial({ color: 0x141c25, roughness: 0.9 });
+    for (let k = 0; k < 6; k++) { const ph = k / 6 * Math.PI * 2 + Math.PI / 6, pts = []; for (let i = 1; i <= 10; i++) pts.push(onCap(i / 10 * Math.PI * 0.48, ph, 1.008)); grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.0012, 4), seamM)); }
+    const patch = (ph0, ph1, thTop, thBot, r, mat) => { // a small surface patch on the crown between two longitudes; thTop(ph) gives its upper edge
+      const P = [], I = [], NU = 12, NV = 6;
+      for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) { const ph = ph0 + (ph1 - ph0) * i / NU, t0 = thTop(ph), th = t0 + (thBot - t0) * j / NV, q = onCap(th, ph, r); P.push(q.x, q.y, q.z); }
+      for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1; I.push(a, a + 1, b, a + 1, b + 1, b); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat); m.material.side = THREE.DoubleSide; grp.add(m); return m;
+    };
+    const W2 = 0.38, arch = (ph) => Math.PI / 2 - 0.36 * Math.sqrt(Math.max(0, 1 - Math.pow((ph - Math.PI) / W2, 2)));
+    patch(Math.PI - W2, Math.PI + W2, arch, Math.PI / 2, 1.014, new THREE.MeshStandardMaterial({ color: 0x17110c, roughness: 0.95 })); // hair showing through the opening
+    patch(Math.PI - W2 - 0.04, Math.PI + W2 + 0.04, () => Math.PI / 2 - 0.085, Math.PI / 2 + 0.01, 1.02, new THREE.MeshStandardMaterial({ color: 0x1a2530, roughness: 0.8 })); // the strap
+    const snapM = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, metalness: 0.8, roughness: 0.35 });
+    for (const d of [-0.12, 0, 0.12]) { const q = onCap(Math.PI / 2 - 0.045, Math.PI + d, 1.035), sn = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), snapM); sn.position.copy(q); grp.add(sn); }
+  }
+  // sunglass retainer cord from the ends of the arms, looping down behind the neck
+  {
+    const cordM = new THREE.MeshStandardMaterial({ color: 0x2a6a8a, roughness: 0.8 }), endY = gy + gh * 0.3, endZ = gz + gr * Math.cos(0.98) - rz * 1.22;
+    const pts = [new THREE.Vector3(c.x + gr * Math.sin(0.98), endY, endZ), new THREE.Vector3(c.x + rx * 0.75, endY - 0.07, c.z - rz * 1.02), new THREE.Vector3(c.x, endY - 0.115, c.z - rz * 1.1), new THREE.Vector3(c.x - rx * 0.75, endY - 0.07, c.z - rz * 1.02), new THREE.Vector3(c.x - gr * Math.sin(0.98), endY, endZ)];
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.0016, 5), cordM));
+  }
   for (const o of grp.children) o.castShadow = true;
   bakeGroup(grp);
   // re-express in the head bone's frame so it rides on the head
