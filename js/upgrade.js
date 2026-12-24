@@ -1,5 +1,9 @@
 // Swaps the drawn stand-ins for photo-scanned assets once they have loaded.
 import * as THREE from 'three';
+// jacket flap: k (0 calm to 1 running flat out) and a phase that runs faster as k rises, set from the game each frame
+export const FLAP = { k: { value: 0 }, ph: { value: 0 }, swing: { value: 0 } };
+// wet hands: 1 just after handling a fish, drying back to 0 over a minute (the slime wipe on his jeans dries them faster)
+export const HANDWET = { value: 0 };
 import { loadTex, loadGLB, loadTrees } from './assets.js';
 import { patchUnderwater, heightAt, bankXZ, bankDist, rng, fbm, bakeGroup, U } from './world.js';
 import { makeForest } from './impostor.js';
@@ -97,6 +101,35 @@ function weaveNormal(kind) {
 }
 // fingernails: for each fingertip, the skin on the back of the last joint is marked as nail, with a paler free edge at the tip.
 // Worked out once from the bind pose: which bone each vertex rides, the finger's direction and the back of the hand.
+// Knuckle creases: for each skin vertex near a finger joint, its distance along the finger (for the fine crease lines),
+// how much it faces the back of the hand, and a soft mask; worked out once from the bind pose.
+export function knuckleMask(o) {
+  const g = o.geometry; if (g.attributes.aKn) return;
+  const P = g.attributes.position, N = g.attributes.normal, sk = o.skeleton; if (!P || !N || !sk) return;
+  const V = THREE.Vector3, bi = new THREE.Matrix4().copy(o.bindMatrixInverse || new THREE.Matrix4());
+  const at = (n) => { const i = sk.bones.findIndex((b) => b.name === n); if (i < 0) return null; return new V().setFromMatrixPosition(new THREE.Matrix4().copy(sk.boneInverses[i]).invert()).applyMatrix4(bi); };
+  const J = [];
+  for (const sd of ['l', 'r']) {
+    const h = at('hand_' + sd), i1 = at('index_01_' + sd), k1 = at('pinky_01_' + sd), m1 = at('middle_01_' + sd); if (!h || !i1 || !k1 || !m1) continue;
+    const dors = new V().crossVectors(i1.clone().sub(k1), m1.clone().sub(h)).normalize().multiplyScalar(sd === 'l' ? 1 : -1);
+    for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
+      const p1 = at(`${f}_01_${sd}`), p2 = at(`${f}_02_${sd}`), p3 = at(`${f}_03_${sd}`); if (!p1 || !p2 || !p3) continue;
+      const tip = p3.clone().add(p3.clone().sub(p2).multiplyScalar(0.8));
+      const add = (pos, nxt, r) => J.push({ pos, ax: nxt.clone().sub(pos).normalize(), r, dors });
+      if (f !== 'thumb') add(p1, p2, 0.012); add(p2, p3, 0.0095); add(p3, tip, 0.0085);
+    }
+  }
+  if (!J.length) return;
+  const A = new Float32Array(P.count * 3), v = new V(), n = new V(), d = new V();
+  for (let i = 0; i < P.count; i++) {
+    v.fromBufferAttribute(P, i); let best = null, bd = 1;
+    for (const j of J) { d.copy(v).sub(j.pos); const a = d.dot(j.ax); if (Math.abs(a) > 0.007) continue; const rad = Math.sqrt(Math.max(0, d.lengthSq() - a * a)); if (rad > j.r * 1.3) continue; const q = Math.abs(a) / 0.007; if (q < bd) { bd = q; best = { j, a }; } }
+    if (!best) continue;
+    n.fromBufferAttribute(N, i); const dor = Math.min(1, Math.max(0, n.dot(best.j.dors) * 1.6 + 0.1));
+    A[i * 3] = best.a; A[i * 3 + 1] = dor; A[i * 3 + 2] = 1 - bd * bd;
+  }
+  g.setAttribute('aKn', new THREE.BufferAttribute(A, 3));
+}
 export function nailMask(o) {
   const g = o.geometry; if (g.attributes.aNail) return;
   const P = g.attributes.position, N = g.attributes.normal, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight; if (!P || !N || !SI || !SW) return;
@@ -144,7 +177,13 @@ export function detailAngler(model) {
       m.onBeforeCompile = (sh) => {
         sh.uniforms.uWeave = { value: t }; sh.uniforms.uWeaveRep = { value: kind === 'denim' ? 70 : 55 };
         if (kind === 'denim') { // worn jeans: faded on the front of the thighs and knees, whisker creases at the hip, darker where they stack on the boots
-          sh.vertexShader = 'varying vec3 vJean;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvJean = position;');
+          // the loose cloth of the lower legs ripples in the wind when the boat runs fast
+          sh.uniforms.uFlap = FLAP.k; sh.uniforms.uFlapPh = FLAP.ph;
+          sh.vertexShader = 'uniform float uFlap, uFlapPh;\nvarying vec3 vJean;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          vJean = position;
+          { float lo = smoothstep(0.12, 0.22, position.y) * (1.0 - smoothstep(0.42, 0.55, position.y));
+            float w = sin(uFlapPh * 13.0 + position.y * 55.0 + position.x * 30.0) * 0.6 + sin(uFlapPh * 21.0 - position.y * 80.0 + position.z * 40.0) * 0.4;
+            transformed += objectNormal * lo * uFlap * (0.002 + 0.0035 * (0.5 + 0.5 * w)); }`);
           sh.fragmentShader = 'varying vec3 vJean;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
           { vec3 b = vJean; float front = smoothstep(0.0, 0.07, b.z);
             float wear = front * (exp(-pow((b.y - 0.54) / 0.06, 2.0)) * 0.9 + exp(-pow((b.y - 0.72) / 0.12, 2.0)) * 0.6);
@@ -169,11 +208,14 @@ export function detailAngler(model) {
             diffuseColor.rgb *= 1.0 - 0.6 * holes; }`);
         }
         if (kind === 'canvas') { // the jacket's hem lifts and ripples in the breeze; sleeves and shoulders stay put
-          sh.uniforms.uTime = U.uTime;
-          sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          sh.uniforms.uTime = U.uTime; sh.uniforms.uFlap = FLAP.k; sh.uniforms.uFlapPh = FLAP.ph;
+          // the hem ripples in the breeze, and snaps harder and faster, with the back of the jacket lifting, when the boat runs flat out or the wind picks up
+          sh.vertexShader = 'uniform float uTime, uFlap, uFlapPh;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
           { float hem = (1.0 - smoothstep(0.8, 0.98, position.y)) * (1.0 - smoothstep(0.2, 0.27, abs(position.x)));
-            float fl = sin(uTime * 5.3 + position.x * 18.0 + position.z * 11.0) * 0.6 + sin(uTime * 8.7 + position.x * 31.0 - position.z * 7.0) * 0.4;
-            transformed += objectNormal * hem * (0.006 + 0.006 * fl); }\nvJk = position;`);
+            float fl = sin(uFlapPh * 5.3 + position.x * 18.0 + position.z * 11.0) * 0.6 + sin(uFlapPh * 8.7 + position.x * 31.0 - position.z * 7.0) * 0.4;
+            float back = (1.0 - smoothstep(0.86, 1.18, position.y)) * smoothstep(0.02, -0.06, position.z) * (1.0 - smoothstep(0.17, 0.24, abs(position.x)));
+            float fl2 = sin(uFlapPh * 11.3 + position.y * 40.0 + position.x * 23.0) * 0.5 + 0.5;
+            transformed += objectNormal * hem * (0.006 + 0.006 * fl) * (1.0 + 1.8 * uFlap) + objectNormal * back * uFlap * (0.004 + 0.009 * fl2); }\nvJk = position;`);
           // creased sleeves: soft folds bunched in the crook of each elbow and the cuffs scrunched up above the wrists,
           // worked out on the bind-pose arms so the folds ride with the sleeve, bumped into the lighting with darker valleys
           sh.vertexShader = 'varying vec3 vJk;\n' + sh.vertexShader;
@@ -186,11 +228,15 @@ export function detailAngler(model) {
             float fe = sin(dot(d, ea) * 190.0 + sin(p.z * 95.0 + p.y * 40.0) * 1.3);
             float tf = dot(p - W, fa), wc = smoothstep(-0.095, -0.065, tf) * (1.0 - smoothstep(-0.015, 0.005, tf)) * smoothstep(0.28, 0.32, p.x);
             float fc = sin(tf * 230.0 + sin(p.z * 120.0 - p.y * 60.0) * 1.6);
-            float h = fe * we * 0.0024 + fc * wc * 0.0016;
+            // a ribbed knit storm cuff showing at the end of each sleeve, snug around the wrist
+            vec3 rr = (p - W) - fa * tf, e1 = normalize(cross(fa, vec3(0.0, 0.0, 1.0))), e2 = cross(fa, e1);
+            float cuffK = smoothstep(-0.002, 0.003, tf) * smoothstep(0.28, 0.32, p.x), rib = sin(atan(dot(rr, e2), dot(rr, e1)) * 34.0);
+            float h = fe * we * 0.0024 + fc * wc * 0.0016 * (1.0 - cuffK) + rib * cuffK * 0.0005;
             vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition), R1 = cross(sY, normal), R2 = cross(normal, sX);
             float det = dot(sX, R1); vec3 grad = sign(det) * (dFdx(h) * R1 + dFdy(h) * R2);
             vec3 nb = abs(det) * normal - grad; if (dot(nb, nb) > 1e-30) normal = normalize(nb);
-            diffuseColor.rgb *= 1.0 - 0.16 * max(0.0, -fe) * we - 0.12 * max(0.0, -fc) * wc; }`);
+            diffuseColor.rgb *= 1.0 - 0.16 * max(0.0, -fe) * we - 0.12 * max(0.0, -fc) * wc * (1.0 - cuffK);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.12, 0.1) * (0.85 + 0.15 * rib), cuffK * 0.85); }`);
         }
         sh.fragmentShader = 'uniform sampler2D uWeave; uniform float uWeaveRep;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
@@ -199,7 +245,7 @@ export function detailAngler(model) {
             vec3 T0 = dpx * ty.y - dpy * tx.y; if (dot(T0, T0) > 1e-30) { vec3 T = normalize(T0), B0 = cross(normal, T); if (dot(B0, B0) > 1e-12) normal = normalize(normal + (T * wv.x + normalize(B0) * wv.y) * 0.35); } }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'weave-' + kind + (kind === 'canvas' ? '-hem-folds' : kind === 'denim' ? '-worn' : '-placket'); m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'weave-' + kind + (kind === 'canvas' ? '-hem-folds-cuff' : kind === 'denim' ? '-worn-flap' : '-placket'); m.needsUpdate = true;
     }
     if (/Cloth_boots/.test(m.name) && o.isSkinnedMesh) {
       // boots: a gum rubber sole with a tread edge, a pale welt stitch above it and scuffed toes, read from the bind pose
@@ -227,11 +273,20 @@ export function detailAngler(model) {
       m.customProgramCacheKey = () => 'boots-sole-laces'; m.needsUpdate = true;
     }
     if (m.name === 'Skin' && o.isSkinnedMesh) {
-      m.roughness = 0.55; nailMask(o);
+      m.roughness = 0.55; nailMask(o); knuckleMask(o);
       m.onBeforeCompile = (sh) => {
+        sh.uniforms.uHandWet = HANDWET;
         // a day's stubble on the jaw, chin and upper lip, picked out in the bind pose so it rides with the face
-        sh.vertexShader = 'attribute vec2 aNail;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinB = position; vNail = aNail;');
-        sh.fragmentShader = 'varying vec2 vNail;\nvarying vec3 vSkinB;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        sh.vertexShader = 'attribute vec2 aNail;\nattribute vec3 aKn;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\nvarying vec3 vKn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinB = position; vNail = aNail; vKn = aKn;');
+        sh.fragmentShader = 'uniform float uHandWet;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\nvarying vec3 vKn;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          // knuckles: a little darker and ruddier over each joint on the back of the hand, with fine crease lines across the finger
+          { float kn = vKn.z * vKn.y, ln = smoothstep(0.55, 1.0, 0.5 + 0.5 * cos(vKn.x * 4188.8)) * (1.0 - smoothstep(0.0035, 0.0055, abs(vKn.x)));
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 0.9, 0.88), kn * 0.6);
+            diffuseColor.rgb *= 1.0 - kn * (0.05 + 0.16 * ln); }
+          { float hw = uHandWet * smoothstep(0.37, 0.43, abs(vSkinB.x)) * (1.0 - smoothstep(1.2, 1.3, vSkinB.y)); diffuseColor.rgb *= 1.0 - hw * 0.1; }
+          // the cap brim keeps his upper face in its own soft shade, even on phones that draw no shadows
+          { float brimSh = smoothstep(1.515, 1.585, vSkinB.y) * smoothstep(0.02, 0.09, vSkinB.z) * (1.0 - smoothstep(0.07, 0.085, abs(vSkinB.x)));
+            diffuseColor.rgb *= 1.0 - brimSh * 0.32; }
           // fingernails: pink over the nail bed, a pale free edge at the tip and a faint darker cuticle line
           { float nail = smoothstep(0.35, 0.6, vNail.x), cut = vNail.x * (1.0 - nail) * 4.0 * smoothstep(0.1, 0.3, vNail.x);
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.9, 0.88) + vec3(0.04, 0.02, 0.02), nail);
@@ -257,7 +312,8 @@ export function detailAngler(model) {
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.35, 0.6, vNail.x));
           { vec3 b = vSkinB; float lp = (1.0 - smoothstep(0.72, 1.0, length(vec2(abs(b.x) / 0.027, (b.y - 1.4895) / 0.0125)))) * smoothstep(0.11, 0.125, b.z);
-            roughnessFactor = mix(roughnessFactor, 0.32, lp * 0.85); } // a soft wet sheen on the lips`)
+            roughnessFactor = mix(roughnessFactor, 0.32, lp * 0.85); // a soft wet sheen on the lips
+            float hw = uHandWet * smoothstep(0.37, 0.43, abs(b.x)) * (1.0 - smoothstep(1.2, 1.3, b.y)); roughnessFactor = mix(roughnessFactor, 0.16, hw * 0.9); } // wet, slimy hands after a fish`)
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           // light bleeding through skin: a warm glow along the edge of shadow
           #if NUM_DIR_LIGHTS > 0
@@ -265,7 +321,7 @@ export function detailAngler(model) {
             reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.16, 0.08) * directionalLights[0].color * smoothstep(-0.35, 0.15, nl) * (1.0 - smoothstep(0.15, 0.6, nl)) * 0.35; }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'skin-detail-lips'; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'skin-detail-brimshade'; m.needsUpdate = true;
     }
   });
 }
@@ -372,6 +428,16 @@ export function dressGear(model) {
   if (g) { g.fillStyle = '#d9d3c4'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#2f5c8a'; g.fillRect(0, 92, 64, 8); g.fillRect(0, 104, 64, 4); g.fillStyle = 'rgba(0,0,0,.06)'; for (let y = 0; y < 128; y += 3) g.fillRect(0, y, 64, 1); }
   const towM = new THREE.MeshStandardMaterial({ map: g ? new THREE.CanvasTexture(c) : null, color: g ? 0xffffff : 0xd9d3c4, roughness: 1, side: THREE.DoubleSide });
   if (towM.map) towM.map.colorSpace = THREE.SRGBColorSpace;
+  // the towel's free end swings as he walks, stirs in a breeze and streams back when the boat runs fast
+  towM.onBeforeCompile = (sh) => {
+    sh.uniforms.uFlap = FLAP.k; sh.uniforms.uFlapPh = FLAP.ph; sh.uniforms.uSwing = FLAP.swing;
+    sh.vertexShader = 'uniform float uFlap, uFlapPh, uSwing;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { float t = clamp((0.95 - position.y) / 0.27, 0.0, 1.0), tt = t * t;
+        float fl = sin(uFlapPh * 9.0 + t * 7.0) * 0.6 + sin(uFlapPh * 15.0 - t * 11.0 + position.x * 40.0) * 0.4;
+        transformed.z -= tt * (0.006 + uFlap * (0.03 + 0.012 * fl)); transformed.y += tt * uFlap * 0.025;
+        transformed.x += tt * (uSwing * 0.05 + sin(uFlapPh * 2.3 + t * 2.0) * 0.004 + uFlap * fl * 0.012); }`);
+  };
+  towM.customProgramCacheKey = () => 'towel-swing';
   grp.add(new THREE.Mesh(tg, towM));
   // pliers sheath on the right hip with the two handles showing
   const shM = new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.7 }), chM = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 1, roughness: 0.25 }), grM = new THREE.MeshStandardMaterial({ color: 0xc23a22, roughness: 0.5 });
@@ -514,11 +580,22 @@ export function dressAngler(model) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   })();
   const patchM = badge ? new THREE.MeshStandardMaterial({ map: badge, transparent: true, alphaTest: 0.35, roughness: 0.75 }) : new THREE.MeshStandardMaterial({ color: 0xe8792a, roughness: 0.6 });
-  const base = eyeY + (top - eyeY) * 0.4, crownH = (top - base) * 1.1, cx = rx * 1.09, cz = rz * 1.07;
+  const base = eyeY + (top - eyeY) * 0.4, crownH = (top - base) * 1.18, cx = rx * 1.09, cz = rz * 1.07;
   // ball-cap crown: a dome that sits low on the forehead and a touch higher at the back
   const cg = new THREE.SphereGeometry(1, 30, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
   { const p = cg.attributes.position; for (let k = 0; k < p.count; k++) { const z = p.getZ(k), y = p.getY(k); p.setY(k, y * (1 - 0.12 * y) - Math.max(0, -z) * 0.1 * (1 - y)); } cg.computeVertexNormals(); }
-  const crown = new THREE.Mesh(cg, capM); crown.scale.set(cx, crownH, cz); crown.position.set(c.x, base, c.z); grp.add(crown);
+  // a cap that has seen a few seasons: sun-faded toward the top of the crown, a darker sweat line just above the brim
+  const crownM = capM.clone(); crownM.name = 'Cloth_cap';
+  crownM.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vCap;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCap = position;');
+    sh.fragmentShader = 'varying vec3 vCap;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      { float y = vCap.y, a = atan(vCap.x, vCap.z), n = sin(a * 7.0) * 0.5 + sin(a * 13.0 + 1.7) * 0.3 + sin(a * 23.0) * 0.2;
+        diffuseColor.rgb *= mix(1.0, 1.32, smoothstep(0.35, 1.0, y) * (0.85 + 0.15 * n));
+        float band = smoothstep(0.03, 0.07, y) * (1.0 - smoothstep(0.13 + 0.04 * n, 0.2 + 0.05 * n, y)) * smoothstep(-0.2, 0.4, vCap.z + 0.3);
+        diffuseColor.rgb *= 1.0 - band * 0.22; }`);
+  };
+  crownM.customProgramCacheKey = () => 'cap-faded-sweat';
+  const crown = new THREE.Mesh(cg, crownM); crown.scale.set(cx, crownH, cz); crown.position.set(c.x, base, c.z); grp.add(crown);
   const button = new THREE.Mesh(new THREE.SphereGeometry(rx * 0.09, 10, 6), capM); button.position.set(c.x, base + crownH * 0.88, c.z); grp.add(button);
   // panel seams and a bright logo patch on the front panel
   const patch = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6, Math.PI / 2 - 0.26, 0.52, Math.PI * 0.27, Math.PI * 0.11), patchM);
@@ -828,6 +905,7 @@ export async function upgradeWorld(world, scene, ctx) {
       b.parent.getWorldQuaternion(qPar); tAx.applyQuaternion(qPar.invert()).normalize();
       b.quaternion.premultiply(qAx.setFromAxisAngle(tAx, a));
     };
+    const qBal = new THREE.Quaternion(), vBal = new THREE.Vector3(); let balX = 0, balZ = 0;
     angler.userData.pose = (mode, power, dt) => {
       const tr = mode === 'charge' ? 0.4 + power * 0.6 : 0, tf = mode === 'fight' ? 1 : mode === 'bite' ? 0.5 : 0;
       raise += (tr - raise) * Math.min(1, dt * 10); fight += (tf - fight) * Math.min(1, dt * 4);
@@ -850,6 +928,7 @@ export async function upgradeWorld(world, scene, ctx) {
       const kk = Math.min(1, dt * (mode === 'flight' || jo > 0 ? 14 : 6)); lean += (tl - lean) * kk; twist += (tt - twist) * kk;
       for (const [k, q] of rest) bones[k].quaternion.copy(q);
       tilt('spine_01', 1, 0, lean * 0.35); tilt('spine_02', 1, 0, lean * 0.4); tilt('spine_03', 1, 0, lean * 0.25);
+      { const bw = angler.userData.bow || 0; if (bw > 0.01) { tilt('spine_02', 1, 0, bw * 0.24); tilt('spine_03', 1, 0, bw * 0.14); tilt('head', 1, 0, -bw * 0.12); } } // bowing to a jumping fish
       tilt('spine_02', 0, 1, twist * 0.5); tilt('spine_03', 0, 1, twist * 0.5);
       tilt('neck_01', 1, 0, -lean * 0.5);
       // head and eyes follow the lure, the fish, or the spot he's aiming at
@@ -900,6 +979,12 @@ export async function upgradeWorld(world, scene, ctx) {
       tilt('neck_01', 0, 1, headY * 0.45); tilt('head', 0, 1, headY * 0.55 + shake);
       tilt('neck_01', 1, 0, headP * 0.4); tilt('head', 1, 0, headP * 0.6);
       model.updateMatrixWorld(true);
+      // balance: as the boat rocks, he rides it from the hips, leaning back against the tilt so his head stays level instead of rocking with the hull
+      { angler.getWorldQuaternion(qBal); vBal.set(0, 1, 0).applyQuaternion(qBal.invert()); // world up, seen from his own frame
+        const ang = Math.acos(Math.min(1, Math.max(-1, vBal.y))), k = (1 - sit) * (1 - deep) * (1 - kneel * 0.5) * (1 - Math.min(1, angler.userData.walkK || 0));
+        balX += ((ang > 1e-4 ? vBal.z / Math.sin(ang) : 0) * ang - balX) * Math.min(1, dt * 6); balZ += ((ang > 1e-4 ? -vBal.x / Math.sin(ang) : 0) * ang - balZ) * Math.min(1, dt * 6);
+        if (k > 0.01 && Math.hypot(balX, balZ) > 0.002) { const a = Math.hypot(balX, balZ), ux = balX / a, uz = balZ / a, A = Math.min(a, 0.25) * k;
+          tilt('spine_01', ux, 0, A * 0.35, uz); tilt('spine_02', ux, 0, A * 0.25, uz); tilt('spine_03', ux, 0, A * 0.15, uz); tilt('neck_01', ux, 0, A * 0.1, uz); tilt('head', ux, 0, A * 0.1, uz); } }
       // legs: relaxed stance, knees a touch bent
       // fighting stance: feet wider, knees bent, sitting back into the pull
       const wide = fight * 0.13 + kneel * 0.08 + deep * 0.1, bend = fight * (0.2 + (angler.userData.tension || 0) * 0.15) + kneel * 0.8 + deep * 2.8;

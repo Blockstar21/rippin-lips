@@ -274,6 +274,9 @@ function fishGeometry(sp) {
       // gill cover: the plate swells a little and ends in a soft raised edge that sweeps back round the cheek
       const Tg = GILL_T(sp) + 0.035 * (1 - ay * ay) - 0.01 * Math.max(0, -ay), gm = (1 - sstep(0.55, 0.95, ay)) * (ar > 0 ? 1 : 0);
       const gill = gm * (0.05 * sstep(Tg - 0.07, Tg - 0.008, T) * (1 - sstep(Tg - 0.008, Tg + 0.006, T)) - 0.02 * sstep(Tg, Tg + 0.012, T) * (1 - sstep(Tg + 0.012, Tg + 0.04, T)));
+      { // out of the water it gasps: these weights say how much each point flares (gill plate) or drops (lower jaw)
+        const vi = B.p.length / 3, gW = gm * sstep(Tg - 0.08, Tg - 0.03, T) * (1 - sstep(Tg - 0.004, Tg + 0.006, T)), jW = Math.max(0, -cy) * Math.max(0, 1 - T / (MOUTH_T(sp) * 1.25)) * sstep(-0.05, -0.25, ay);
+        (B.a ||= [])[vi * 2] = gW; B.a[vi * 2 + 1] = jW; }
       B.p.push(ax * hw * (1 - mouth * 0.32) * (1 + gill), y * (1 + gill * 0.6) - lowJaw * 0.3 - mouth * sp.H * 0.012, zAt(T) + lowJaw);
       B.u.push(T, s / seg);
     }
@@ -390,10 +393,13 @@ function fishGeometry(sp) {
   }
   // ---- assemble ----
   const pos = [], uv = [], idx = [], groups = [];
-  for (const g of G) { const base = pos.length / 3; groups.push([idx.length, g.i.length]); pos.push(...g.p); uv.push(...g.u); for (const k of g.i) idx.push(k + base); }
+  const gasp = [];
+  for (const g of G) { const base = pos.length / 3; groups.push([idx.length, g.i.length]); pos.push(...g.p); uv.push(...g.u); for (const k of g.i) idx.push(k + base);
+    for (let k = 0; k < g.p.length / 3 * 2; k++) gasp.push((g.a && g.a[k]) || 0); }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aGasp', new THREE.Float32BufferAttribute(gasp, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   { // weld the normals along the belly seam of the body
@@ -415,7 +421,7 @@ export function makeSpeciesAssets(opts = {}) {
     sp.swim = { amp: { value: 0.08 }, freq: { value: 7 } };
     sp.mat = bodyMats(sp, sp.swim);
   }
-  hookedSwim = { amp: { value: 0.16 }, freq: { value: 16 } };
+  hookedSwim = { amp: { value: 0.16 }, freq: { value: 16 }, gasp: { value: 0 } };
 }
 let hookedSwim;
 function bodyMats(sp, swim) {
@@ -431,6 +437,8 @@ function bodyMats(sp, swim) {
 }
 export function hookedMaterials(sp) { return bodyMats(sp, hookedSwim); }
 export function setHookedSwim(amp, freq) { hookedSwim.amp.value = amp; hookedSwim.freq.value = freq; }
+// 0 in the water, 1 held up in the air: the landed fish flares its gill plates and works its jaw
+export function setHookedGasp(k) { if (hookedSwim) hookedSwim.gasp.value = k; }
 
 // ---------- population ----------
 const R = rng(77123);

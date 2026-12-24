@@ -120,10 +120,10 @@ export function patchUnderwater(mat, opts = {}) {
   if (opts.leaf) mat.defines = Object.assign(mat.defines || {}, { RL_LEAF: '' });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = U.uTime; sh.uniforms.uTint = U.uTint; sh.uniforms.uAbove = U.uAbove; sh.uniforms.uCaustic = U.uCaustic; sh.uniforms.uCloudSh = U.uCloudSh;
-    if (opts.swim) { sh.uniforms.uAmp = opts.swim.amp; sh.uniforms.uFreq = opts.swim.freq; }
+    if (opts.swim) { sh.uniforms.uAmp = opts.swim.amp; sh.uniforms.uFreq = opts.swim.freq; if (opts.swim.gasp) sh.uniforms.uGasp = opts.swim.gasp; }
     if (opts.ao) sh.uniforms.uTreeAO = opts.ao;
     if (opts.splat) Object.assign(sh.uniforms, opts.splat);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec3 vWPos;\n' + (opts.swim ? 'uniform float uAmp; uniform float uFreq;\n' : '') + (opts.splat ? 'attribute vec4 splat; varying vec4 vSplat;\n' : ''));
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec3 vWPos;\n' + (opts.swim ? 'uniform float uAmp; uniform float uFreq;\n' + (opts.swim.gasp ? 'uniform float uGasp; attribute vec2 aGasp;\n' : '') : '') + (opts.splat ? 'attribute vec4 splat; varying vec4 vSplat;\n' : ''));
     if (opts.splat) sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat;');
     let disp = '';
     if (opts.sway) {
@@ -142,7 +142,8 @@ export function patchUnderwater(mat, opts = {}) {
       disp = `
       float tail = clamp(0.32 - position.z, 0.0, 1.2);
       float ph = modelMatrix[3].x * 1.7 + modelMatrix[3].z * 1.3;
-      transformed.x += sin(uTime * uFreq + ph - position.z * 7.0) * uAmp * tail * tail;`;
+      transformed.x += sin(uTime * uFreq + ph - position.z * 7.0) * uAmp * tail * tail;` + (opts.swim.gasp ? `
+      { float gp = uGasp * pow(0.5 + 0.5 * sin(uTime * 6.0), 1.5); transformed.x *= 1.0 + aGasp.x * 0.2 * gp; transformed.y -= aGasp.y * 0.024 * gp; }` : '');
     }
     sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + disp)
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -1407,6 +1408,14 @@ export function buildBoat() {
     g.lineWidth = 7; g.strokeStyle = salt ? '#ffffff' : '#111114'; g.strokeText("RIPPIN' LIPS", 0, 0);
     g.fillStyle = salt ? '#13294b' : '#f2d26a'; g.fillText("RIPPIN' LIPS", 0, 0);
     g.restore();
+    // state registration number up near the bow in block letters, with the small square validation sticker after it
+    g.save(); g.translate(1600, vy(0.3)); if (mirrorText) g.scale(-1, 1);
+    g.font = 'bold 40px "Arial Narrow", Arial, Helvetica, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 5; g.strokeStyle = salt ? 'rgba(255,255,255,.9)' : 'rgba(10,10,12,.85)'; g.strokeText('SC 4471 BL', 0, 0);
+    g.fillStyle = salt ? '#13294b' : '#f4f4f0'; g.fillText('SC 4471 BL', 0, 0);
+    const tw = g.measureText('SC 4471 BL').width || 230; g.fillStyle = '#1d6fd1'; g.fillRect(tw / 2 + 12, -15, 30, 30); g.strokeStyle = '#f4f4f0'; g.lineWidth = 2; g.strokeRect(tw / 2 + 12, -15, 30, 30);
+    g.fillStyle = '#f4f4f0'; g.font = 'bold 16px Arial, sans-serif'; g.fillText('27', tw / 2 + 27, 1);
+    g.restore();
     const t = new THREE.CanvasTexture(c); t.colorSpace = SRGB; t.anisotropy = 8; return t;
   };
   const SRGB = THREE.SRGBColorSpace;
@@ -1427,7 +1436,7 @@ export function buildBoat() {
     lid(-0.35, -1.95, 0.35, -1.45); lid(-0.9, 0.35, -0.45, 0.85);
     const t = new THREE.CanvasTexture(c); t.colorSpace = SRGB; t.anisotropy = 8; return t;
   })();
-  const deckM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, map: deckTex, normalMap: carpetN, normalScale: new THREE.Vector2(0.6, 0.6) });
+  const deckM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, map: deckTex, normalMap: carpetN, normalScale: new THREE.Vector2(0.6, 0.6) }); deckM.name = 'Deck_carpet';
   const deckG = new THREE.ShapeGeometry(shape, 40).rotateX(-Math.PI / 2);
   { const p = deckG.attributes.position, uv = deckG.attributes.uv; for (let k = 0; k < p.count; k++) uv.setXY(k, (p.getX(k) + 1.15) / 2.3, (p.getZ(k) + 3.2) / 6.1); }
   const deck = new THREE.Mesh(deckG, deckM); deck.position.y = 0.37; deck.scale.set(0.9, 1, 0.94); boat.add(deck);
@@ -1437,7 +1446,7 @@ export function buildBoat() {
   for (let i = 80; i >= 0; i--) { const u = i / 80, S = section(u); railPts.push(new THREE.Vector3(-S.pts[9][0] - 0.012, S.pts[9][1] - 0.01, S.z)); }
   const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts, false), 240, 0.022, 8, false), new THREE.MeshPhysicalMaterial({ color: 0x0c0c0e, roughness: 0.35, clearcoat: 0.6 }));
   boat.add(rail);
-  const seatM = new THREE.MeshPhysicalMaterial({ color: 0x23262b, roughness: 0.55, clearcoat: 0.3, sheen: 0.4, normalMap: carpetN, normalScale: new THREE.Vector2(0.25, 0.25) });
+  const seatM = new THREE.MeshPhysicalMaterial({ color: 0x23262b, roughness: 0.55, clearcoat: 0.3, sheen: 0.4, normalMap: carpetN, normalScale: new THREE.Vector2(0.25, 0.25) }); seatM.name = 'Deck_vinyl';
   const rb = (w, h, d, r, mat, x, y, z) => { const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, r), mat); m.position.set(x, y, z); boat.add(m); return m; };
   // driver and passenger consoles: hull-colour pods with a black dash, gauges and a wrap-around windshield
   const dashM = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.55 }), gaugeM = new THREE.MeshStandardMaterial({ color: 0xf2f2ea, roughness: 0.3, emissive: 0x222222 }), bezelM = new THREE.MeshStandardMaterial({ color: 0xc8ccd0, metalness: 1, roughness: 0.2 });
