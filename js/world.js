@@ -42,6 +42,8 @@ export const U = {
   uCaustic: { value: 0.6 },
   // drifting cloud shadows: x strength, y cloud cover
   uCloudSh: { value: new THREE.Vector2(0, 0.3) },
+  // how rain-wet things are, 0 to 1
+  uRainK: { value: 0 },
 };
 // soft cloud shadows sliding across the lake with the wind
 export const CLOUD_GLSL = `
@@ -1402,6 +1404,10 @@ export function buildBoat() {
     // metal flake sparkle in the paint
     let s = 99; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 6000; i++) { g.fillStyle = `rgba(255,255,255,${0.05 + r() * 0.1})`; g.fillRect(r() * 2048, r() * vy(-0.05), 1.5, 1.5); }
+    // a season on the water: a faint tea-coloured scum line just above the bottom paint, and dock rub scuffs along the gunwale amidships
+    for (let x = 0; x < 2048; x += 4) { const u = x / 2048, top = -0.04 + 0.22 * Math.pow(sstep(0.62, 1, u), 1.3), y0 = vy(top + 0.02 + 0.045 * (0.5 + 0.5 * Math.sin(u * 37 + Math.sin(u * 11) * 2)));
+      const gl = g.createLinearGradient(0, y0, 0, vy(top - 0.005)); gl.addColorStop(0, 'rgba(120,96,40,0)'); gl.addColorStop(1, salt ? 'rgba(140,120,70,.4)' : 'rgba(165,130,60,.5)'); g.fillStyle = gl; g.fillRect(x, y0, 4, vy(top - 0.005) - y0); }
+    for (let i = 0; i < 70; i++) { const x = 520 + r() * 900, y = vy(0.36 + r() * 0.1), l = 8 + r() * 46; g.strokeStyle = `rgba(${salt ? '90,90,90' : '235,225,220'},${0.08 + r() * 0.16})`; g.lineWidth = 0.6 + r() * 1.4; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y + (r() - 0.5) * 3); g.stroke(); }
     // name near the stern
     g.save(); g.translate(330, vy(0.24)); if (mirrorText) g.scale(-1, 1);
     g.font = 'italic 900 64px "Alfa Slab One", Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -1466,12 +1472,38 @@ export function buildBoat() {
     const rub = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 6, 40), stripeM); rub.scale.set(0.37, 0.33, 1); rub.rotation.x = Math.PI / 2; rub.position.set(sx * 0.55, 0.5, -0.21); boat.add(rub); // a pinstripe round the pod
     const dash = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.03, 0.4, 2, 0.012), dashM); dash.position.set(sx * 0.55, 1.03, -0.36); dash.rotation.x = -0.36; boat.add(dash);
     if (sx > 0) for (const gx of [-0.2, 0.2]) {
-      const gface = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 20), gaugeM); gface.position.set(sx * 0.55 + gx, 1.05, -0.4); gface.rotation.x = -0.36; boat.add(gface);
+      // a real dial: white ticks round a black face (the tach gets a red zone), and a red needle that the game swings with revs and speed
+      const dc = document.createElement('canvas'); dc.width = dc.height = 128; const dg = dc.getContext('2d');
+      dg.fillStyle = '#0d0e10'; dg.fillRect(0, 0, 128, 128); dg.translate(64, 64);
+      for (let k = 0; k <= 40; k++) { const a = -2.36 + k / 40 * 4.72, big = k % 5 === 0; dg.strokeStyle = gx < 0 && k > 32 ? '#e0281e' : '#f2f2ea'; dg.lineWidth = big ? 3 : 1.4;
+        dg.beginPath(); dg.moveTo(Math.sin(a) * (big ? 40 : 46), -Math.cos(a) * (big ? 40 : 46)); dg.lineTo(Math.sin(a) * 54, -Math.cos(a) * 54); dg.stroke(); }
+      if (gx < 0) { dg.strokeStyle = '#e0281e'; dg.lineWidth = 4; dg.beginPath(); dg.arc(0, 0, 57, -Math.PI / 2 + 1.7, -Math.PI / 2 + 2.36); dg.stroke(); }
+      dg.fillStyle = '#f2f2ea'; dg.font = 'bold 13px Arial, sans-serif'; dg.textAlign = 'center'; dg.fillText(gx < 0 ? 'RPM' : 'MPH', 0, 26);
+      const dtx = new THREE.CanvasTexture(dc); dtx.colorSpace = THREE.SRGBColorSpace;
+      const faceM = [gaugeM, new THREE.MeshStandardMaterial({ map: dtx, roughness: 0.3, emissive: 0xffffff, emissiveMap: dtx, emissiveIntensity: 0.18 }), gaugeM];
+      const gface = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 20), faceM); gface.position.set(sx * 0.55 + gx, 1.05, -0.4); gface.rotation.x = -0.36; boat.add(gface);
+      const piv = new THREE.Group(); piv.position.y = 0.0068; gface.add(piv);
+      const nd = new THREE.Mesh(new THREE.BoxGeometry(0.0035, 0.0018, 0.036).translate(0, 0, 0.014), new THREE.MeshBasicMaterial({ color: 0xff3020 })); piv.add(nd);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.004, 10), new THREE.MeshStandardMaterial({ color: 0x222226, metalness: 0.6, roughness: 0.4 })); hub.position.y = 0.0075; gface.add(hub);
+      (boat.userData.gauges || (boat.userData.gauges = [])).push(piv); (boat.userData.gaugeMats || (boat.userData.gaugeMats = [])).push(faceM[1]);
       const gb = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.008, 6, 20), bezelM); gb.position.copy(gface.position); gb.position.y += 0.008; gb.rotation.x = Math.PI / 2 - 0.36; boat.add(gb);
     }
     if (sx < 0) { const gr = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.012, 6, 20, Math.PI), bezelM); gr.position.set(sx * 0.55, 1.06, -0.18); gr.rotation.set(-0.35, 0, 0); boat.add(gr); } // grab rail
   }
   const wsM = new THREE.MeshPhysicalMaterial({ color: 0x405060, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.4, side: THREE.DoubleSide, clearcoat: 1 });
+  // rain on the windshields: beads stuck to the acrylic and a few running down in wiggly trails
+  wsM.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uRainK = U.uRainK;
+    sh.vertexShader = 'varying vec2 vWs;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWs = uv;');
+    sh.fragmentShader = 'uniform float uTime, uRainK;\nvarying vec2 vWs;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uRainK > 0.02) { vec2 q = vWs * vec2(150.0, 30.0), id = floor(q), f = fract(q) - 0.5; float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453);
+        float bead = (1.0 - smoothstep(0.18, 0.3, length(f - (vec2(h, fract(h * 9.3)) - 0.5) * 0.4))) * step(fract(h * 5.7), uRainK * 0.55);
+        float col = floor(vWs.x * 46.0), hc = fract(sin(col * 91.7) * 4375.85), on = step(hc, uRainK * 0.35);
+        float head = fract(-uTime * (0.08 + hc * 0.12) + hc * 7.0), xw = fract(vWs.x * 46.0) - 0.5 - sin(vWs.y * 31.0 + hc * 9.0) * 0.12;
+        float trail = on * (1.0 - smoothstep(0.08, 0.16, abs(xw))) * smoothstep(head - 0.35, head, vWs.y) * (1.0 - smoothstep(head, head + 0.02, vWs.y));
+        float drop = max(bead, trail * 0.8); totalEmissiveRadiance += vec3(0.25, 0.29, 0.33) * drop; diffuseColor.a = min(1.0, diffuseColor.a + drop * 0.35); }`);
+  };
+  wsM.customProgramCacheKey = () => 'windshield-rain';
   const ws = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 24, 1, true, -0.95, 1.9), wsM);
   ws.position.set(0.55, 1.2, -0.27); ws.rotation.x = -0.32; boat.add(ws);
   const ws2 = ws.clone(); ws2.position.x = -0.55; boat.add(ws2);
@@ -1525,7 +1557,23 @@ export function buildBoat() {
     const linerS = rect(W, D, r), linerG = new THREE.ShapeGeometry(linerS, 6); linerG.rotateX(-Math.PI / 2); linerG.translate(0, 0.0012, 0);
     const liner = new THREE.Mesh(linerG, new THREE.MeshStandardMaterial({ color: 0xe9ebe8, roughness: 0.35 })); well.add(liner);
     const waterG = new THREE.ShapeGeometry(rect(W - 0.03, D - 0.03, r * 0.7), 6); waterG.rotateX(-Math.PI / 2); waterG.translate(0, 0.0018, 0);
-    const water = new THREE.Mesh(waterG, new THREE.MeshPhysicalMaterial({ color: 0x0f3a34, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05 })); well.add(water);
+    const waterM = new THREE.MeshPhysicalMaterial({ color: 0x0f3a34, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05 });
+    // the aerator is running: a churn of white bubbles in the back corner and little ripples rolling out across the well
+    waterM.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = U.uTime;
+      sh.vertexShader = 'varying vec3 vWl;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWl = position;');
+      sh.fragmentShader = 'uniform float uTime;\nvarying vec3 vWl;\n' + sh.fragmentShader
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          { vec2 a = vWl.xz - vec2(-0.14, -0.18); float d = length(a); vec2 g = (a / max(d, 1e-3)) * cos(d * 140.0 - uTime * 9.0) * 0.18 * exp(-d * 6.0) + vec2(sin(vWl.z * 90.0 + uTime * 3.0), cos(vWl.x * 80.0 - uTime * 2.6)) * 0.04;
+            normal = normalize(normal + (viewMatrix * vec4(g.x, 0.0, g.y, 0.0)).xyz); }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          { vec2 a = vWl.xz - vec2(-0.14, -0.18); float d = length(a); vec2 q = vWl.xz * 260.0 + vec2(0.0, uTime * 3.0); vec2 c = fract(q) - 0.5; float h = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453);
+            float bub = (1.0 - smoothstep(0.2, 0.36, length(c))) * step(0.55, fract(h + uTime * 0.7)) * (1.0 - smoothstep(0.02, 0.075, d));
+            float foam = (1.0 - smoothstep(0.0, 0.045, d)) * (0.55 + 0.45 * sin(uTime * 13.0 + h * 6.0));
+            totalEmissiveRadiance += vec3(0.55, 0.62, 0.6) * max(bub, foam * 0.6); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.82, 0.8), max(bub, foam) * 0.5); }`);
+    };
+    waterM.customProgramCacheKey = () => 'livewell-aerator';
+    const water = new THREE.Mesh(waterG, waterM); well.add(water);
     liner.visible = water.visible = false;
     // the lid hinges on its back edge
     const hinge = new THREE.Group(); hinge.position.set(0, 0.004, -D); well.add(hinge);
@@ -1722,7 +1770,7 @@ export function buildBoat() {
       for (let k = 0; k < bp.count; k++) { const x = bp.getX(k), y = bp.getY(k), r = Math.hypot(x, y), an = Math.atan2(y, x); bp.setZ(k, an * 0.07 * Math.min(1, r * 9)); bp.setY(k, y + r * r * 1.2); }
       const bl = new THREE.Mesh(sm(bg), new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.5, side: THREE.DoubleSide })); bl.rotation.z = i * Math.PI; tprop.add(bl);
     }
-    bakeGroup(tm); tm.position.set(-0.58, 0.32, 2.72); tm.rotation.x = 0.05; boat.add(tm);
+    bakeGroup(tm); tm.position.set(-0.58, 0.32, 2.72); tm.rotation.x = 0.05; boat.add(tm); boat.userData.tm = tm;
     // foot pedal: a wedge on a rocker base that tips heel-to-toe as you steer
     const pw = new THREE.Shape(); pw.moveTo(-0.16, 0); pw.lineTo(0.16, 0); pw.quadraticCurveTo(0.17, 0.02, 0.15, 0.03); pw.lineTo(-0.14, 0.075); pw.quadraticCurveTo(-0.17, 0.07, -0.16, 0);
     const pg = new THREE.ExtrudeGeometry(pw, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.01, bevelSegments: 3, curveSegments: 6 }); pg.translate(0, 0, -0.09); pg.rotateY(-Math.PI / 2);
@@ -1961,6 +2009,6 @@ export function buildBoat() {
     // tiny parts (lights, bolts, cleats) add a shadow pass each for no visible shadow
     if (o.isMesh && !angler.children.includes(o) && o.geometry && (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 < 100) o.castShadow = false;
   });
-  boat.userData = { angler, motor, handR, screen, bowScreen, props, wheel, navLights, pedal, well: boat.userData.well };
+  boat.userData = { angler, motor, handR, screen, bowScreen, props, wheel, navLights, pedal, well: boat.userData.well, gauges: boat.userData.gauges, gaugeMats: boat.userData.gaugeMats, tm: boat.userData.tm };
   return boat;
 }

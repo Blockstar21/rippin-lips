@@ -4,6 +4,8 @@ import * as THREE from 'three';
 export const FLAP = { k: { value: 0 }, ph: { value: 0 }, swing: { value: 0 } };
 // wet hands: 1 just after handling a fish, drying back to 0 over a minute (the slime wipe on his jeans dries them faster)
 export const HANDWET = { value: 0 };
+// how wet things are from rain, 0 to 1 (set from the game)
+export const RAINK = { value: 0 };
 import { loadTex, loadGLB, loadTrees } from './assets.js';
 import { patchUnderwater, heightAt, bankXZ, bankDist, rng, fbm, bakeGroup, U } from './world.js';
 import { makeForest } from './impostor.js';
@@ -275,10 +277,10 @@ export function detailAngler(model) {
     if (m.name === 'Skin' && o.isSkinnedMesh) {
       m.roughness = 0.55; nailMask(o); knuckleMask(o);
       m.onBeforeCompile = (sh) => {
-        sh.uniforms.uHandWet = HANDWET;
+        sh.uniforms.uHandWet = HANDWET; sh.uniforms.uRainK = RAINK;
         // a day's stubble on the jaw, chin and upper lip, picked out in the bind pose so it rides with the face
         sh.vertexShader = 'attribute vec2 aNail;\nattribute vec3 aKn;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\nvarying vec3 vKn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinB = position; vNail = aNail; vKn = aKn;');
-        sh.fragmentShader = 'uniform float uHandWet;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\nvarying vec3 vKn;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        sh.fragmentShader = 'uniform float uHandWet, uRainK;\nvarying vec2 vNail;\nvarying vec3 vSkinB;\nvarying vec3 vKn;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
           // knuckles: a little darker and ruddier over each joint on the back of the hand, with fine crease lines across the finger
           { float kn = vKn.z * vKn.y, ln = smoothstep(0.55, 1.0, 0.5 + 0.5 * cos(vKn.x * 4188.8)) * (1.0 - smoothstep(0.0035, 0.0055, abs(vKn.x)));
             diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 0.9, 0.88), kn * 0.6);
@@ -313,7 +315,11 @@ export function detailAngler(model) {
           roughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.35, 0.6, vNail.x));
           { vec3 b = vSkinB; float lp = (1.0 - smoothstep(0.72, 1.0, length(vec2(abs(b.x) / 0.027, (b.y - 1.4895) / 0.0125)))) * smoothstep(0.11, 0.125, b.z);
             roughnessFactor = mix(roughnessFactor, 0.32, lp * 0.85); // a soft wet sheen on the lips
-            float hw = uHandWet * smoothstep(0.37, 0.43, abs(b.x)) * (1.0 - smoothstep(1.2, 1.3, b.y)); roughnessFactor = mix(roughnessFactor, 0.16, hw * 0.9); } // wet, slimy hands after a fish`)
+            float hw = uHandWet * smoothstep(0.37, 0.43, abs(b.x)) * (1.0 - smoothstep(1.2, 1.3, b.y)); roughnessFactor = mix(roughnessFactor, 0.16, hw * 0.9);
+            // rain: skin goes slick, and beads of water sit on his face and the backs of his hands
+            if (uRainK > 0.02) { vec3 q = b * 230.0, id = floor(q), f = fract(q) - 0.5; float h = fract(sin(dot(id, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+              float bead = (1.0 - smoothstep(0.16, 0.26, length(f - (vec3(h, fract(h * 7.1), fract(h * 3.7)) - 0.5) * 0.4))) * step(fract(h * 13.3), uRainK * 0.4);
+              roughnessFactor = mix(roughnessFactor, 0.3, uRainK * 0.5); roughnessFactor = mix(roughnessFactor, 0.06, bead); } } // wet, slimy hands after a fish`)
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           // light bleeding through skin: a warm glow along the edge of shadow
           #if NUM_DIR_LIGHTS > 0
@@ -321,7 +327,7 @@ export function detailAngler(model) {
             reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.16, 0.08) * directionalLights[0].color * smoothstep(-0.35, 0.15, nl) * (1.0 - smoothstep(0.15, 0.6, nl)) * 0.35; }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'skin-detail-brimshade'; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'skin-detail-rainbeads'; m.needsUpdate = true;
     }
   });
 }
@@ -625,12 +631,25 @@ export function dressAngler(model) {
     }
     g.computeVertexNormals(); return g;
   };
+  // raindrops beading on the lenses when it rains: little bright beads with a dark rim, more as he gets wetter
+  lensM.onBeforeCompile = (sh) => {
+    sh.uniforms.uRainK = RAINK;
+    sh.vertexShader = 'varying vec3 vLens;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLens = position;');
+    sh.fragmentShader = 'uniform float uRainK;\nvarying vec3 vLens;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uRainK > 0.02) { vec2 q = vec2(atan(vLens.x, vLens.z) * 24.0, vLens.y * 270.0), id = floor(q), f = fract(q) - 0.5;
+        float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 17.31);
+        float r = length(f - (vec2(h, h2) - 0.5) * 0.4), on = step(h2, uRainK * 0.45);
+        float bead = (1.0 - smoothstep(0.12, 0.2, r)) * on, rim = smoothstep(0.14, 0.2, r) * (1.0 - smoothstep(0.2, 0.26, r)) * on;
+        totalEmissiveRadiance += vec3(0.32, 0.36, 0.4) * bead * (0.6 + 0.4 * smoothstep(0.12, 0.0, length(f - vec2(-0.05, 0.05)))); diffuseColor.rgb *= 1.0 - rim * 0.5; }`);
+  };
+  lensM.customProgramCacheKey = () => 'lens-raindrops';
   lensM.vertexColors = true; // gradient tint: darkest across the top of the lens, a touch lighter low down
   const tint = (g) => { const p = g.attributes.position, col = []; for (let k = 0; k < p.count; k++) { const y = p.getY(k) / gh + 0.5, v = 0.55 + 0.45 * Math.min(1, Math.max(0, 1 - y)); col.push(v * 0.85, v * 0.92, v); } g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g; };
   const lensL = new THREE.Mesh(tint(lensGeo(0.07, 0.95)), lensM), lensR = new THREE.Mesh(tint(lensGeo(-0.95, -0.07)), lensM);
-  for (const l of [lensL, lensR]) { l.position.set(c.x, gy, gz); grp.add(l); }
+  const gls = new THREE.Group(), glsPivot = new THREE.Vector3(); grp.add(gls); // the glasses ride in their own group so he can push them up onto his cap after dark
+  for (const l of [lensL, lensR]) { l.position.set(c.x, gy, gz); gls.add(l); }
   const topBar = new THREE.Mesh(new THREE.CylinderGeometry(gr * 1.004, gr * 1.004, gh * 0.16, 24, 1, true, -1.0, 2.0), frameM);
-  topBar.position.set(c.x, gy + gh * 0.45, gz); grp.add(topBar);
+  topBar.position.set(c.x, gy + gh * 0.45, gz); gls.add(topBar);
   // temple arms: slim rounded arms from a hinge at each lens corner, running back over the ear and hooking down behind it (was a flat box)
   for (const sx of [-1, 1]) {
     const hx = c.x + sx * gr * Math.sin(0.98), hy = gy + gh * 0.3, hz = gz + gr * Math.cos(0.98), L = rz * 1.25;
@@ -641,10 +660,12 @@ export function dressAngler(model) {
     { const cen = new THREE.CatmullRomCurve3(pts).getSpacedPoints(24); for (let k = 0; k < tp.count; k++) { const seg = Math.floor(k / 7), q = cen[Math.min(24, seg)], t = seg / 24;
       const r = 0.0028 * (1 - 0.35 * t) * (t > 0.92 ? 1.25 : 1), dx = tp.getX(k) - q.x, dy = tp.getY(k) - q.y, dz = tp.getZ(k) - q.z, l = Math.hypot(dx, dy, dz) || 1;
       tp.setXYZ(k, q.x + dx / l * r * 0.8, q.y + dy / l * r * 1.15, q.z + dz / l * r); } tg.computeVertexNormals(); }
-    grp.add(new THREE.Mesh(tg, frameM));
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.008, 10), frameM); hinge.position.set(hx, hy, hz - 0.002); grp.add(hinge);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0036, 8, 6), frameM); tip.position.copy(pts[pts.length - 1]); grp.add(tip);
+    gls.add(new THREE.Mesh(tg, frameM));
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.008, 10), frameM); hinge.position.set(hx, hy, hz - 0.002); gls.add(hinge);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0036, 8, 6), frameM); tip.position.copy(pts[pts.length - 1]); gls.add(tip);
+    glsPivot.set(c.x, hy, hz - L * 0.85);
   }
+  bakeGroup(gls);
   // the back of the cap: six stitched panel seams, an arched opening over the hair with the snapback strap across it
   {
     const onCap = (th, ph, r = 1.012) => { const sy = Math.cos(th), sx2 = Math.sin(th) * Math.sin(ph), sz = Math.sin(th) * Math.cos(ph);
@@ -676,7 +697,12 @@ export function dressAngler(model) {
   head.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(head.matrixWorld).invert();
   for (const o of grp.children.slice()) { o.updateMatrix(); o.matrix.premultiply(inv); o.matrix.decompose(o.position, o.quaternion, o.scale); o.castShadow = true; head.add(o); }
+  // glasses up: swing the frames up about the arms' rest over the ears, onto the front of the cap
+  { const M0 = gls.matrix.clone(), Ph = glsPivot.clone().applyMatrix4(inv), ax = new THREE.Vector3(1, 0, 0).transformDirection(inv), upH = new THREE.Vector3(0, 1, 0).transformDirection(inv), fwH = new THREE.Vector3(0, 0, 1).transformDirection(inv), T1 = new THREE.Matrix4(), R1 = new THREE.Matrix4(), T2 = new THREE.Matrix4(), M = new THREE.Matrix4(); let last = -1;
+    head.userData.glassUp = (k) => { if (Math.abs(k - last) < 0.002) return; last = k; const lift = upH.clone().multiplyScalar(GLASS_DY * k).addScaledVector(fwH, GLASS_DZ * k); T1.makeTranslation(Ph.x + lift.x, Ph.y + lift.y, Ph.z + lift.z); R1.makeRotationAxis(ax, -k * GLASS_UP); T2.makeTranslation(-Ph.x, -Ph.y, -Ph.z);
+      M.copy(T1).multiply(R1).multiply(T2).multiply(M0); M.decompose(gls.position, gls.quaternion, gls.scale); }; }
 }
+const GLASS_UP = 0.24, GLASS_DY = 0.075, GLASS_DZ = 0.03;
 
 export async function upgradeWorld(world, scene, ctx) {
   const jobs = [];
@@ -860,7 +886,7 @@ export async function upgradeWorld(world, scene, ctx) {
     if (hoodUp.length) angler.userData.hoodUp = (on) => { for (const o of hoodDown) o.visible = !on; for (const o of hoodUp) o.visible = on; };
     angler.add(model);
     const B = (n) => model.getObjectByName(n);
-    const bones = ['upperarm_r', 'lowerarm_r', 'hand_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r'].reduce((o, n) => (o[n] = B(n), o), {});
+    const bones = ['clavicle_l', 'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r'].reduce((o, n) => (o[n] = B(n), o), {});
     const fingers = {};
     for (const side of ['r', 'l']) for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const j of ['01', '02', '03']) { const n = `${f}_${j}_${side}`; const b = B(n); if (b) { bones[n] = b; } }
     const rest = new Map(); for (const k in bones) if (bones[k]) rest.set(k, bones[k].quaternion.clone());
@@ -897,7 +923,7 @@ export async function upgradeWorld(world, scene, ctx) {
     angler.userData.handR = grip;
     let raise = 0, fight = 0; const baseY = model.position.y;
     // body motion: wind-up and follow-through on the cast, leaning back into a fish, and a little breathing at rest
-    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0, castShift = 0, stretchT = -1, stretchNext = 20, steerS = 0;
+    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, snapTw = 0, slamY = 0, slamV = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0, castShift = 0, stretchT = -1, stretchNext = 20, steerS = 0;
     const qAx = new THREE.Quaternion(), qPar = new THREE.Quaternion(), tAx = new THREE.Vector3();
     const tilt = (bn, x, y, a, z = 0) => {
       const b = bones[bn]; if (!b || Math.abs(a) < 1e-4) return;
@@ -914,10 +940,10 @@ export async function upgradeWorld(world, scene, ctx) {
       if (mode === 'charge') { tl = -0.1 * power; tt = -0.32 * power; }
       else if (mode === 'flight') { const k = Math.exp(-modeT * 2.2); tl = 0.2 * k + 0.04; tt = 0.18 * k; }
       else if (mode === 'fight') { const tn = angler.userData.tension || 0; tl = -0.1 - tn * 0.2 + Math.sin(clock * 1.3) * 0.03; tt = Math.sin(clock * 0.7) * 0.06 - (angler.userData.rodSide || 0) * 0.28; }
-      else if (mode === 'bite') tl = -0.05;
+      else if (mode === 'bite') tl = Math.min(1, modeT * 4) * 0.15 + Math.sin(clock * 11) * 0.006; // feels the tap: leans in over the rod, coiled for the hookset
       else if (mode === 'drive') tl = 0.26 - sit * 0.2; // seated at the wheel he sits nearly upright
       else if (mode === 'catch') tl = angler.userData.bigCatch ? 0.5 + Math.sin(clock * 0.9) * 0.03 : modeT < 0.75 ? 0.42 * (1 - modeT / 0.75) : 0.03;
-      else if (mode === 'retrieve') tl += 0.05;
+      else if (mode === 'retrieve') tl += 0.05 - (angler.userData.snagPull || 0) * 0.22;
       const rk = angler.userData.releaseK || 0;
       if (rk > 0.001) tl = tl * (1 - rk) + rk * (1.75 + Math.sin(clock * 1.1) * 0.03); // bent right over the gunwale to put a fish back
       // a fish too big to lift: he drops to a knee-bend crouch and leans out over the side to hold it
@@ -937,7 +963,9 @@ export async function upgradeWorld(world, scene, ctx) {
       if (lk && bones.head) {
         model.updateMatrixWorld(true); bones.head.getWorldPosition(va); vb.copy(lk).sub(va);
         angler.getWorldQuaternion(qp); vb.applyQuaternion(qp.invert());
-        ty = Math.max(-0.75, Math.min(0.75, Math.atan2(vb.x, vb.z)));
+        const rawY = Math.atan2(vb.x, vb.z); ty = Math.max(-0.75, Math.min(0.75, rawY));
+        // a sudden thing well off to the side (a fish blowing up): the chest turns with the head to reach it
+        if (angler.userData.snapLook) { const ex = Math.sign(rawY) * Math.min(0.55, Math.max(0, Math.abs(rawY) - 0.6)); snapTw += (ex - snapTw) * Math.min(1, dt * 7); }
         tp = Math.max(-0.35, Math.min(0.6, Math.atan2(-vb.y, Math.hypot(vb.x, vb.z)) - lean * 0.3));
       } else if (mode === 'drive') { ty = Math.sin(clock * 0.23) * 0.25; tp = 0.05; }
       else { ty = Math.sin(clock * 0.31) * 0.2; tp = 0.15; }
@@ -949,9 +977,14 @@ export async function upgradeWorld(world, scene, ctx) {
         else if (rc.kind === 'miss') { tp += 0.2 * env; shake = Math.sin(clock * 13) * 0.3 * env; }
         else if (rc.kind === 'release') { tilt('spine_03', 1, 0, 0.35 * env); tilt('spine_02', 1, 0, 0.2 * env); tp += 0.45 * env; }
         else if (rc.kind === 'cheer') { tp -= 0.4 * env; hop = Math.abs(Math.sin(rt * Math.PI * 3)) * 0.05 * env; }
+        else if (rc.kind === 'shrug') { const sh = Math.sin(Math.min(1, rt * 1.6) * Math.PI); tilt('clavicle_l', 0, 0, 0.22 * sh, 1); tilt('clavicle_r', 0, 0, -0.22 * sh, 1); tilt('head', 0, 0, 0.16 * env, 1); }
         if (rt >= 1) angler.userData.react = null;
       }
-      model.position.y = baseY + hop - fight * 0.035 - kneel * 0.2 - deep * 0.66 - sit * (angler.userData.sitDrop ?? 0.38);
+      // the hull slamming down off a wave: he's jolted down into the seat (or into his knees standing), his head nodding with it, then rides back up
+      { const hit = angler.userData.slamHit || 0; if (hit > 0) { slamV -= hit * 0.9; angler.userData.slamHit = 0; }
+        slamV += (-slamY * 260 - slamV * 16) * dt; slamY += slamV * dt; if (Math.abs(slamY) < 1e-4 && Math.abs(slamV) < 1e-3) slamY = slamV = 0;
+        if (slamY !== 0) { tp -= slamY * 5; tilt('spine_03', 1, 0, -slamY * 2.2); } }
+      model.position.y = slamY + baseY + hop - fight * 0.035 - kneel * 0.2 - deep * 0.66 - sit * (angler.userData.sitDrop ?? 0.38);
       // shifting weight from foot to foot while he waits
       const idle = mode === 'aim' || mode === 'drive' || (mode === 'retrieve' && fight < 0.1);
       sway += ((idle ? Math.sin(clock * 0.45) * 0.022 : 0) - sway) * Math.min(1, dt * 2); model.position.x = sway;
@@ -960,8 +993,11 @@ export async function upgradeWorld(world, scene, ctx) {
       const csT = mode === 'charge' ? -0.045 * power : mode === 'flight' ? 0.055 * Math.exp(-modeT * 2.0) : 0;
       castShift += (csT - castShift) * Math.min(1, dt * (mode === 'flight' ? 12 : 6)); model.position.z = castShift;
       // breathing: the chest lifts and settles, quicker and deeper while he fights a fish; the neck takes it back out so the head stays steady
-      breathPh += dt * Math.PI * 2 * (0.24 + fight * 0.22); const br = Math.max(0, Math.sin(breathPh)) * (0.018 + fight * 0.02);
+      // after a long fight he is winded for a while: big, quick breaths that lift his shoulders
+      const wnd = angler.userData.winded || 0;
+      breathPh += dt * Math.PI * 2 * (0.24 + fight * 0.22 + wnd * 0.32); const br = Math.max(0, Math.sin(breathPh)) * (0.018 + fight * 0.02 + wnd * 0.03);
       tilt('spine_03', 1, 0, -br); tilt('neck_01', 1, 0, br * 0.8);
+      if (wnd > 0.02) { const sh = Math.max(0, Math.sin(breathPh)) * wnd * 0.06; tilt('clavicle_l', 0, 0, sh, 1); tilt('clavicle_r', 0, 0, -sh, 1); }
       // at the wheel: he leans into the turns and his head keeps level, and the hull's slap on the chop jolts through his back
       const stT = mode === 'drive' ? (angler.userData.steer || 0) : 0, spK = mode === 'drive' ? (angler.userData.speedK || 0) : 0;
       steerS += (stT - steerS) * Math.min(1, dt * 2.5);
@@ -975,7 +1011,10 @@ export async function upgradeWorld(world, scene, ctx) {
         else { const env = Math.sin(Math.PI * u), roll = Math.sin(u * Math.PI * 2) * 0.27 * env;
           tilt('neck_01', 0, 0, roll * 0.45, 1); tilt('head', 0, 0, roll * 0.55, 1); tilt('spine_03', 1, 0, -0.07 * env * env); tilt('head', 1, 0, 0.05 * env * env); }
       }
-      const hk = Math.min(1, dt * 5); headY += (ty - headY) * hk; headP += (tp - headP) * hk;
+      if (!angler.userData.snapLook) snapTw *= Math.max(0, 1 - dt * 3);
+      { const hu = angler.userData.hunch || 0; if (hu > 0.01) { tp += 0.32 * hu; tilt('clavicle_l', 0, 0, 0.16 * hu, 1); tilt('clavicle_r', 0, 0, -0.16 * hu, 1); tilt('spine_03', 1, 0, 0.08 * hu); } }
+      if (Math.abs(snapTw) > 0.005) { tilt('spine_02', 0, 1, snapTw * 0.45); tilt('spine_03', 0, 1, snapTw * 0.55); }
+      const hk = Math.min(1, dt * (angler.userData.snapLook ? 11 : 5)); headY += (ty - headY) * hk; headP += (tp - headP) * hk;
       tilt('neck_01', 0, 1, headY * 0.45); tilt('head', 0, 1, headY * 0.55 + shake);
       tilt('neck_01', 1, 0, headP * 0.4); tilt('head', 1, 0, headP * 0.6);
       model.updateMatrixWorld(true);
@@ -996,8 +1035,10 @@ export async function upgradeWorld(world, scene, ctx) {
         aim('calf_l', 'foot_l', V(0.05, -1, -0.05 - fl(Math.cos(ph)))); aim('calf_r', 'foot_r', V(-0.05, -1, -0.05 - fl(-Math.cos(ph))));
         model.position.y += Math.abs(Math.cos(ph)) * 0.025 * wk;
       } else {
-      aim('thigh_l', 'calf_l', Lp(V(0.08 + wide, -1, 0.06 + bend - castShift * 1.1), V(0.14, -0.3, 1))); aim('thigh_r', 'calf_r', Lp(V(-0.08 - wide, -1, 0.06 + bend - castShift * 1.1), V(-0.14, -0.3, 1)));
-      aim('calf_l', 'foot_l', Lp(V(0.05 + wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1), V(0.06, -1, 0.12))); aim('calf_r', 'foot_r', Lp(V(-0.05 - wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1), V(-0.06, -1, 0.12)));
+      const shf = angler.userData.shuffle, shk = shf && shf.k > 0.02 ? shf.k : 0, cp = idle && mode !== 'drive' && sit < 0.1 && fight < 0.1 ? sway / 0.022 : 0; // weight on one leg: the other knee eases off
+      const lfL = (shk ? Math.max(0, Math.sin(shf.ph)) * 0.4 * shk : 0) + Math.max(0, -cp) * 0.13, lfR = (shk ? Math.max(0, -Math.sin(shf.ph)) * 0.4 * shk : 0) + Math.max(0, cp) * 0.13;
+      aim('thigh_l', 'calf_l', Lp(V(0.08 + wide, -1, 0.06 + bend - castShift * 1.1 + lfL * 0.6), V(0.14, -0.3, 1))); aim('thigh_r', 'calf_r', Lp(V(-0.08 - wide, -1, 0.06 + bend - castShift * 1.1 + lfR * 0.6), V(-0.14, -0.3, 1)));
+      aim('calf_l', 'foot_l', Lp(V(0.05 + wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1 - lfL), V(0.06, -1, 0.12))); aim('calf_r', 'foot_r', Lp(V(-0.05 - wide * 0.3, -1, -0.05 - bend * 0.9 - castShift * 1.1 - lfR), V(-0.06, -1, 0.12)));
       }
       const up = fight * 0.55;
       // follow-through: after the release the casting arm drives forward and down toward the target

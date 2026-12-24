@@ -6,7 +6,7 @@ import { Online } from './online.js';
 import { SPECIES, SPECIES_ALL, makeSpeciesAssets, spawnFish, hookedMaterials, setHookedSwim, setHookedGasp, randWeight, lengthIn } from './fish.js';
 import { Sfx } from './audio.js';
 import { SkyBlend, setSkyRes, assetStatus } from './assets.js';
-import { upgradeWorld, FLAP, HANDWET } from './upgrade.js';
+import { upgradeWorld, FLAP, HANDWET, RAINK } from './upgrade.js';
 import { buildRod } from './gear.js';
 import { createVR } from './vr.js';
 let VR = null, vrDt = 1 / 72, vrTackle = null, vrSonarT = 0, vrEnvT = 0;
@@ -320,7 +320,7 @@ function treble(scale = 1) {
   const hg = new THREE.TubeGeometry(curve, 12, 0.0007, 5);
   for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(hg, hookM()); m.rotation.y = i * 2.094; g.add(m); }
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0035, 0.0006, 6, 14), steelM()); ring.position.y = 0.002; g.add(ring);
-  g.scale.setScalar(scale);
+  g.scale.setScalar(scale); g.userData.treble = true;
   return g;
 }
 function skirt(n, len, rad, cA, cB) {
@@ -729,7 +729,7 @@ function updateBubbles(dt) {
 }
 
 // water dripping off a fish held up for the photo
-const capTug = { next: 18, t: -1 }, graphGlance = { next: 9, t: -1 }, skyGlance = { next: 7, t: -1 }, capHold = { next: 6, t: -1 }, slimeWipe = { t: -1, last: '', pend: false }, hoodSt = { on: false, pendT: -1 };
+const capTug = { next: 18, t: -1 }, graphGlance = { next: 9, t: -1 }, skyGlance = { next: 7, t: -1 }, capHold = { next: 6, t: -1 }, browWipe = { next: 12, t: -1 }, slimeWipe = { t: -1, last: '', pend: false }, hoodSt = { on: false, pendT: -1 };
 let dripT = 0;
 function updateDrips(dt) {
   if (!((G.mode === 'catch') || (G.mode === 'keep' && G.keep && G.keep.stage !== 'well') || (G.mode === 'release' && G.rel && G.rel.t < 1.0)) || !G.hooked) return;
@@ -770,6 +770,7 @@ function updateFightFx(dt) {
 }
 // life on the water: baitfish dimples and the odd fish clearing the surface, near cover and in low light
 let riseT = 3;
+const riseLook = { t: -1, pos: new V3() };
 function updateRises(dt) {
   if (G.mode === 'menu' || G.camUnder) return;
   riseT -= dt * (0.6 + lowLight(G.clock / 60) * 1.4);
@@ -782,6 +783,7 @@ function updateRises(dt) {
     if (Math.random() > 0.35 + cov) continue;
     const big = Math.random() < 0.18;
     splash(new V3(x, 0, z), big ? rand(0.35, 0.6) : rand(0.08, 0.16), big && r < 40);
+    if (big && r < 45) { riseLook.pos.set(x, 0, z); riseLook.t = 0; } // a good fish blowing up close by: he'll snap his head round to it
     break;
   }
 }
@@ -1605,10 +1607,14 @@ function startFight(f) {
   G.fightLog = { t0: U.uTime.value, jumps: 0 };
 }
 
+const rodRecoil = { t: -1, a: 0, last: 0 }, dragChk = { t: -1, wait: -1 }, idleCrank = { t: -1, next: 9, engage: 0 };
 function endFight(msg) {
   const f = G.hooked; angler.userData.react = { kind: 'lost', t: 0, dur: 2.2 }; if (f) f.roll = 0;
+  rodRecoil.t = 0; rodRecoil.a = clamp(rodRecoil.last, 0.3, 0.85); dragChk.wait = 1.3; // and once it settles he looks down and fiddles the drag star a click or two // the loaded rod springs back when the fish comes off
   if (f) { f.mesh.material = f.sp.mat; f.state = 'cool'; f.cool = 40; f.pickTarget(); }
-  G.hooked = null; G.F = null; toast(msg, 2.6); lureHome();
+  const lp = (f ? f.pos : L.pos).clone(); G.hooked = null; G.F = null; toast(msg, 2.6); lureHome();
+  angler.userData.jolt = Math.max(angler.userData.jolt || 0, 0.55); // he rocks back a touch as the load lets go
+  if (lp.distanceTo(rodTip) < 40) { const d = lp.distanceTo(rodTip); if (lp.y < 0) lp.y = 0; L.fly = { t: 0, from: lp, d: Math.min(10, d) }; if (L.pend) L.pend.p.copy(lp); }
 }
 
 function updateFight(dt) {
@@ -1636,7 +1642,7 @@ function updateFight(dt) {
     F.jumpT += dt;
     const k = F.jumpT / F.jumpDur;
     f.pos.copy(F.jumpFrom).addScaledVector(F.jumpVel, F.jumpT); f.pos.y = Math.sin(Math.min(1, k) * Math.PI) * (0.5 + f.lm * 1.2);
-    f.pitch = -0.8 + k * 1.6; f.yaw += dt * 3;
+    f.pitch = -0.8 + k * 1.6; f.yaw += dt * 3; f.roll = Math.sin(F.jumpT * 31) * 0.45 * Math.sin(Math.min(1, k) * Math.PI); // head-shaking in the air, gills rattling, trying to throw the lure
     { const a = spray.p.geometry.attributes.position.array; for (let n = 0; n < 2; n++) { const i = spray.i++ % spray.life.length; a.set([f.pos.x + rand(-0.1, 0.1) * f.lm * 3, f.pos.y, f.pos.z + rand(-0.1, 0.1) * f.lm * 3], i * 3); spray.v[i * 3] = F.jumpVel.x * 0.6 + rand(-0.6, 0.6); spray.v[i * 3 + 1] = rand(-0.5, 1.2); spray.v[i * 3 + 2] = F.jumpVel.z * 0.6 + rand(-0.6, 0.6); spray.life[i] = 1; } }
     if (reeling || F.Td > G.drag * 0.85) F.jumpRisk = true;
     if (k >= 1) {
@@ -1701,7 +1707,7 @@ function updateFight(dt) {
   if (F.slackT > 1.1 && Math.random() < dt * 0.55 * (1.4 - (F.hookQ || 0.8) * 0.6)) { endFight('Slack line. He shook loose.'); return; }
 
   F.S = clamp(F.S - dt * (F.Td / F.power) * 0.05 * sideMul / sp.stamina + (F.Td < F.power * 0.2 ? dt * 0.012 : 0), 0, 1);
-  setHookedSwim(0.07 + effort * 0.12, 9 + effort * 12);
+  if (F.jumpT >= 0) setHookedSwim(0.24, 27); else setHookedSwim(0.07 + effort * 0.12, 9 + effort * 12);
 
   // a beaten fish comes up and rolls on its side, flashing its belly; a green one shakes its head at the top
   { const wy = waveHeight(f.pos.x, f.pos.z, U.uTime.value), nearTop = f.pos.y > wy - 0.8;
@@ -1710,7 +1716,7 @@ function updateFight(dt) {
       if (!F.tiredTold && nearTop) { F.tiredTold = true; toast("He's rolling on his side. Bring him in!", 1.8); } }
     else if (nearTop && F.S < 0.6 && F.jumpT < 0 && Math.random() < dt * 0.25) { F.shakeT = 0.6; F.shock += F.power * 0.25; }
     if (F.shakeT > 0) { F.shakeT -= dt; rt = Math.sin(U.uTime.value * 30) * 0.55; if (Math.random() < dt * 10) splash(f.pos, 0.15 + f.lm * 0.2, false, false); }
-    f.roll = (f.roll || 0) + (rt - (f.roll || 0)) * Math.min(1, dt * (F.shakeT > 0 ? 20 : 3)); }
+    if (F.jumpT < 0) f.roll = (f.roll || 0) + (rt - (f.roll || 0)) * Math.min(1, dt * (F.shakeT > 0 ? 20 : 3)); }
   if (F.jumpT < 0) f.clampWater();
   f.syncMesh();
   L.pos.copy(f.pos).add(new V3(Math.sin(f.yaw), 0, Math.cos(f.yaw)).multiplyScalar(f.lm * 0.5));
@@ -1742,6 +1748,7 @@ function landFish() {
   if (G.livewell.length >= 5) { const mn = Math.min(...G.livewell.map((x) => x.w)); note += (note ? ' ' : '') + (w > mn ? `Keeping it culls your ${lbOz(mn)}.` : 'Smaller than your whole limit.'); }
   const tier = w >= Math.min(sp.mean * 2.2, sp.max * 0.6) ? 3 : w >= sp.mean * 1.5 ? 2 : w >= sp.mean ? 1 : 0;
   if (tier >= 2) angler.userData.react = { kind: 'cheer', t: -0.8, dur: 1.6 };
+  else if (w < sp.mean * 0.55) angler.userData.react = { kind: 'shrug', t: -0.6, dur: 1.3 }; // a dink: a little shrug and a tilt of the head
   const tag = $('cTag'); tag.className = tier ? 'q' + tier : ''; tag.textContent = ['', 'Quality fish', 'Lunker', 'Trophy'][tier];
   const lu = LURES[G.lure], col = lu.colors[G.colors[G.lure]];
   $('cSp').textContent = sp.name; $('cW').textContent = lbOz(w);
@@ -1911,7 +1918,11 @@ function updateLure(dt) {
     const prev = P.p.clone(); P.v.y -= 9.8 * dt; P.v.multiplyScalar(Math.exp(-dt * 1.6)); P.p.addScaledVector(P.v, dt);
     const dl = P.p.clone().sub(rodTip), len = dl.length() || 1; dl.multiplyScalar(0.25 / len); const np = rodTip.clone().add(dl);
     P.v.copy(np).sub(prev).divideScalar(Math.max(dt, 1e-3)); if (P.v.length() > 12) P.v.setLength(12); P.p.copy(np);
-    if (P.p.distanceTo(rodTip) > 1) { P.p.copy(rodTip).add(new V3(0, -0.25, 0)); P.v.set(0, 0, 0); }
+    if (L.fly) { // the fish came off: the lure springs back out of the water on the slack line and flies home to the rod tip
+      L.fly.t += dt; const u = Math.min(1, L.fly.t / 0.6), e = 1 - Math.pow(1 - u, 2);
+      const fp = L.fly.from.clone().lerp(rodTip.clone().add(new V3(0, -0.25, 0)), e).add(new V3(0, Math.sin(u * Math.PI) * (0.6 + L.fly.d * 0.08), 0));
+      if (u >= 1) L.fly = null; else { P.v.copy(fp).sub(P.p).divideScalar(Math.max(dt, 1e-3)); if (P.v.length() > 12) P.v.setLength(12); P.p.copy(fp); }
+    } else if (P.p.distanceTo(rodTip) > 1) { P.p.copy(rodTip).add(new V3(0, -0.25, 0)); P.v.set(0, 0, 0); }
     L.pos.copy(P.p);
   } else if (L.state === 'flight') {
     const F = L.flight;
@@ -1935,7 +1946,7 @@ function updateLure(dt) {
       const by = heightAt(L.pos.x, L.pos.z);
       if (by > -0.08) { toast("That's the bank! Reel it back."); lureHome(); return; }
       const nearDock = cover.docks.some((d) => Math.hypot(L.pos.x - d.x1, L.pos.z - d.z1) < 3);
-      L.state = 'water'; G.mode = 'retrieve'; L.pos.y = 0;
+      L.state = 'water'; G.mode = 'retrieve'; L.pos.y = 0; idleCrank.engage = 0.5; // the moment it lands he turns the handle to close the bail
       const heavy = lu.id === 'spoon' || lu.id === 'jig' || lu.id === 'lipless' || lu.id === 'buck' || lu.id === 'vjig' || lu.id === 'chunk';
       const soft = !!F.feather || F.pitch, loud = !soft && (F.p > 0.85 || heavy) && F.dur > 1;
       splash(L.pos, soft ? 0.22 : heavy ? 0.6 : 0.45);
@@ -2069,7 +2080,15 @@ function updateLure(dt) {
   } else lureObj.rotation.set(Math.PI / 2, 0, 0);
   for (const b of lureMesh.userData.blades) b.rotation.z += dt * (L.reelT > 0 || L.sinking ? 40 : 2);
   for (const b of lureMesh.userData.wig || []) b.rotation[b.userData.ax] = Math.sin(now * b.userData.f) * (L.reelT > 0 ? b.userData.a : b.userData.a * 0.15);
+  // the trebles swing on their split rings: trailing back under the bait as it swims, wobbling with its action, hanging loose when it stops
+  { const tt = U.uTime.value, sk = clamp(L.speed / 1.5, 0, 1); let i = 0;
+    lureObj.traverse((o) => { if (!o.userData.treble) return; if (o.userData.rx0 === undefined) { o.userData.rx0 = o.rotation.x; o.userData.rz0 = o.rotation.z; }
+      i++; o.rotation.x = o.userData.rx0 + sk * 0.5 + Math.sin(tt * (9 + i * 2.3) + i) * (0.08 + sk * 0.1); o.rotation.z = o.userData.rz0 + Math.sin(tt * (7 + i * 1.7) + i * 2) * (0.1 + sk * 0.12); }); }
   lureObj.visible = G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep';
+  // on the catch card the lure is still pinned in the corner of his jaw, dangling from the lip, with the line running back up to the rod
+  if (G.mode === 'catch' && G.hooked && G.hooked.mesh) { const f = G.hooked, fw = new V3(Math.sin(f.yaw), 0, Math.cos(f.yaw)), sd = new V3(fw.z, 0, -fw.x);
+    const lip = f.mesh.getWorldPosition(new V3()).addScaledVector(fw, f.lm * 0.47).addScaledVector(sd, f.lm * 0.05).addScaledVector(UP, -f.lm * 0.06 - 0.045);
+    lureObj.position.copy(lip); lureObj.rotation.set(Math.PI / 2 - 0.2 + Math.sin(U.uTime.value * 2.1) * 0.08, f.yaw + 0.6, 0); lureObj.visible = true; L.pos.copy(lip); }
 }
 
 // ---------- boat ----------
@@ -2114,7 +2133,7 @@ function updateBoat(dt) {
   const BA = B.att || (B.att = { p: 0, r: 0, y: 0, vy: 0 });
   if (G.mode === 'drive' && B.speed > 6 && BA.y <= 0 && Math.random() < dt * (B.speed / 14) * (0.4 + waveState.amp * 6)) BA.vy = 0.25 + waveState.amp * 1.5 + B.speed * 0.02;
   BA.vy -= 9.8 * dt; BA.y += BA.vy * dt;
-  if (BA.y < 0) { if (BA.vy < -1.2) { splash(boat.localToWorld(new V3(0, 0, 2.4)), 0.35 + Math.min(0.5, -BA.vy * 0.15), false, false); G.shake = Math.max(G.shake, Math.min(0.08, -BA.vy * 0.02)); } BA.y = 0; BA.vy = 0; }
+  if (BA.y < 0) { if (BA.vy < -1.2) { angler.userData.slamHit = (angler.userData.slamHit || 0) + Math.min(1, -BA.vy * 0.35); splash(boat.localToWorld(new V3(0, 0, 2.4)), 0.35 + Math.min(0.5, -BA.vy * 0.15), false, false); G.shake = Math.max(G.shake, Math.min(0.08, -BA.vy * 0.02)); } BA.y = 0; BA.vy = 0; }
   let boatY = wy + plane * 0.12 - 0.05 + BA.y;
   if (VR && VR.active) { BA.vrY = BA.vrY === undefined ? boatY : BA.vrY + (boatY - BA.vrY) * Math.min(1, dt * 1.2); boatY = BA.vrY; } else BA.vrY = undefined; // in VR the boat rides the swell slowly, so your head isn't bounced
   boat.position.set(B.pos.x, boatY, B.pos.z);
@@ -2129,6 +2148,12 @@ function updateBoat(dt) {
   if (G.hooked && G.mode === 'fight') face = Math.atan2(G.hooked.pos.x - B.pos.x, G.hooked.pos.z - B.pos.z);
   if (G.mode === 'catch') face = G.catchFace;
   if (G.mode === 'drive') face = B.heading;
+  // fighting or working a lure he doesn't swivel like a turret: he turns after the line, shuffling his feet round in little steps when it swings fast
+  { const SH = angler.userData.shuffle || (angler.userData.shuffle = { f: face, k: 0, ph: 0 });
+    if (G.mode === 'fight' || G.mode === 'retrieve' || G.mode === 'bite') { const d = ((face - SH.f + 3 * Math.PI) % (2 * Math.PI)) - Math.PI, st = d * Math.min(1, dt * 3.2); SH.f += st;
+      const rate = Math.abs(st) / Math.max(dt, 1e-3); SH.k += (clamp((rate - 0.25) / 0.9, 0, 1) - SH.k) * Math.min(1, dt * 6); face = SH.f; }
+    else { SH.f = face; SH.k *= Math.max(0, 1 - dt * 6); }
+    if (SH.k > 0.02) SH.ph += dt * 10; }
   // releasing: he turns to the side, steps to the gunwale and kneels over it
   const rk = G.rel ? G.rel.k : G.keep ? G.keep.crouch * 0.85 : 0;
   if (G.mode === 'release' && G.rel) face = B.heading + G.rel.side * Math.PI / 2 + (1 - rk) * (G.rel.face0 - B.heading - G.rel.side * Math.PI / 2);
@@ -2158,16 +2183,29 @@ function updateBoat(dt) {
   } else AW.pos.copy(tgt);
   AW.k += ((walking ? 1 : 0) - AW.k) * Math.min(1, dt * 8);
   angler.userData.walkK = AW.k; angler.userData.walkPh = AW.ph;
+  // running the big motor through rain or cold spray: he ducks his chin and hunches his shoulders against it
+  { const hk = G.mode === 'drive' ? clamp((Math.abs(B.speed) - 7) / 10, 0, 1) * clamp((G.weather && G.weather.rain ? 1 : 0) + Math.max(0, (G.wind || 0) - 12) / 10, 0, 1) : 0; angler.userData.hunch = (angler.userData.hunch || 0) + (hk - (angler.userData.hunch || 0)) * Math.min(1, dt * 2.5); }
   if (G.keep) G.keep.arrived = !AW.path.length && AW.pos.distanceTo(tgt) < 0.03;
   angler.rotation.y = face - B.heading;
   angler.position.copy(AW.pos);
   angler.userData.releaseK = rk;
   boat.userData.motor.rotation.y = -I.steer * 0.4 * (G.mode === 'drive' ? 1 : 0);
+  // power trim: the big motor tucks down to run and tilts the lower unit up out of the way while he fishes, hydraulically slow, about the transom bracket
+  if (!LAKE.salt) { const mo = boat.userData.motor, tt = G.mode === 'drive' ? 0.04 + clamp(Math.abs(B.speed) / 30, 0, 1) * 0.06 : 0.46; G.trim = (G.trim ?? tt) + clamp(tt - (G.trim ?? tt), -dt * 0.35, dt * 0.35);
+    const a = G.trim, c = Math.cos(a), s = Math.sin(a); mo.rotation.x = a; mo.position.set(0, 0.35 - (0.35 * c - 0.3 * s), -3.3 + 0.3 - (0.35 * s + 0.3 * c)); }
   // props: the outboard spins with the throttle, the trolling motor with the MOTOR stick
   const trollIn = G.mode !== 'drive' && G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep' ? Math.hypot(I.trollX, I.trollY) : 0;
   // the pedal rocks heel-to-toe with the steering, and on the front deck his left foot works it
   const pd = boat.userData.pedal;
   if (pd) { pd.rotation.x = clamp(I.trollX, -1, 1) * -0.22; G.pedalK = (G.pedalK || 0) + (((trollIn > 0.05 && (G.mode === 'aim' || G.mode === 'retrieve' || G.mode === 'bite')) ? 1 : 0) - (G.pedalK || 0)) * Math.min(1, dt * 6); }
+  { const gz = boat.userData.gauges; if (gz && gz.length === 2) { const rpm = G.mode === 'drive' ? clamp(0.12 + Math.abs(B.throttle) * 0.68 + Math.sin(U.uTime.value * 40) * 0.004, 0, 1) : 0, mph = clamp(Math.abs(B.speed) / 24, 0, 1);
+    { const h = G.clock / 60, dk = clamp((h - 18.8) / 1.2, 0, 1) + clamp((6.2 - h) / 1.0, 0, 1); for (const gm of boat.userData.gaugeMats || []) gm.emissiveIntensity = 0.18 + Math.min(1, dk) * 0.9; } // the dials light up after dark
+    gz[0].rotation.y = -(-2.36 + rpm * 4.72); gz[1].rotation.y += (-(-2.36 + mph * 4.72) - gz[1].rotation.y) * Math.min(1, dt * 4); } }
+  // the bow trolling motor folds up and lies back on the deck to run between spots, and drops back in when he's fishing; deployed, the shaft turns as he steers it
+  { const tm = boat.userData.tm; if (tm) { const tgt = G.mode === 'drive' || G.mode === 'menu' ? 1 : 0; G.tmStow = (G.tmStow ?? tgt) + (tgt - (G.tmStow ?? tgt)) * Math.min(1, dt * 1.6);
+    const k = G.tmStow, e = k * k * (3 - 2 * k); tm.rotation.x = 0.05 - e * 1.52; tm.position.y = 0.32 + e * 0.12; tm.position.z = 2.72 - e * 0.62; G.tmYaw = (G.tmYaw || 0) + ((1 - e) * clamp(I.trollX || 0, -1, 1) * -0.6 - (G.tmYaw || 0)) * Math.min(1, dt * 3); tm.rotation.y = G.tmYaw;
+    // pushing on the pedal, the little motor kicks up a soft boil of prop wash behind its pod
+    if (e < 0.05 && trollIn > 0.25 && !G.camUnder) { G.tmWashT = (G.tmWashT || 0) - dt * (2 + trollIn * 4); if (G.tmWashT < 0) { G.tmWashT = 1; const q = boat.localToWorld(new V3(-0.58 + Math.sin(G.tmYaw) * -0.3, 0, 2.72 - Math.cos(G.tmYaw) * 0.3)); q.y = 0; splash(q, 0.05 + trollIn * 0.04, false, false); } } } }
   for (const pr of boat.userData.props || []) pr.rotation.z += dt * (pr.name === 'prop' ? (G.mode === 'drive' ? 6 + Math.abs(B.throttle) * 55 + Math.abs(B.speed) * 2 : 0) : trollIn * 30);
 }
 
@@ -2176,10 +2214,10 @@ const tmpA = new V3(), tmpB = new V3();
 let crankA = 0, crankK = 0, wheelTurn = 0;
 // rain running off his cap: drops gather on the front of the brim and fall in front of his face
 const brim = (() => {
-  const n = 36, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-80), 3));
+  const n = 64, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-80), 3));
   const pts = new THREE.Points(g, new THREE.PointsMaterial({ map: softTex, color: 0xe6f0ff, size: 0.022, transparent: true, opacity: 0.85, depthWrite: false }));
   pts.frustumCulled = false; scene.add(pts);
-  return { pts, n, v: new Float32Array(n * 3), life: new Float32Array(n), next: 0, i: 0, fNext: 0, heldT: 0 };
+  return { pts, n, v: new Float32Array(n * 3), life: new Float32Array(n), next: 0, i: 0, fNext: 0, heldT: 0, tNext: 0 };
 })();
 function updateBrimDrips(dt) {
   const hb = angler.userData.headBone, a = brim.pts.geometry.attributes.position, arr = a.array, on = hb && wet.k > 0.25 && G.weather.rain && angler.visible && !(VR && VR.active);
@@ -2193,10 +2231,100 @@ function updateBrimDrips(dt) {
   if (held) { brim.fNext -= dt * (2 + 10 * Math.exp(-brim.heldT / 3)); while (brim.fNext < 0) { brim.fNext += 1 + Math.random() * 0.5;
     const k = brim.i++ % brim.n, fw = new V3(Math.sin(f.yaw), 0, Math.cos(f.yaw)), p = f.mesh.getWorldPosition(new V3()).addScaledVector(fw, (Math.random() - 0.65) * f.lm * 0.9).addScaledVector(UP, -f.lm * 0.07);
     arr[k * 3] = p.x; arr[k * 3 + 1] = p.y; arr[k * 3 + 2] = p.z; brim.v[k * 3] = (Math.random() - 0.5) * 0.1; brim.v[k * 3 + 1] = -0.1; brim.v[k * 3 + 2] = (Math.random() - 0.5) * 0.1; brim.life[k] = 0.6; } }
+  // a fish clearing the water trails a shower of drops off its flanks and tail through the whole jump
+  const jf = G.F && G.hooked && G.F.jumpT >= 0 && G.hooked.mesh && !(VR && VR.active) ? G.hooked : null;
+  if (jf) { brim.jNext = (brim.jNext || 0) - dt * 30; while (brim.jNext < 0) { brim.jNext += 1;
+    const k = brim.i++ % brim.n, fw = new V3(Math.sin(jf.yaw), 0, Math.cos(jf.yaw)), p = jf.mesh.getWorldPosition(new V3()).addScaledVector(fw, (Math.random() - 0.7) * jf.lm * 0.9);
+    arr[k * 3] = p.x; arr[k * 3 + 1] = p.y; arr[k * 3 + 2] = p.z; brim.v[k * 3] = (Math.random() - 0.5) * 1.2; brim.v[k * 3 + 1] = Math.random() * 0.8; brim.v[k * 3 + 2] = (Math.random() - 0.5) * 1.2; brim.life[k] = 0.8; } }
+  // cranking line in off the water: it sheds a fine spray at the tip-top guide, more when he burns it in or a fish is on
+  const reelOn = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary && L.state === 'water' && !(VR && VR.active);
+  if (reelOn) { brim.tNext -= dt * (G.mode === 'fight' ? 9 : 3 + REEL[G.reel - 1] * 3); while (brim.tNext < 0) { brim.tNext += 1 + Math.random();
+    const k = brim.i++ % brim.n; arr[k * 3] = rodTip.x; arr[k * 3 + 1] = rodTip.y - 0.01; arr[k * 3 + 2] = rodTip.z;
+    brim.v[k * 3] = (Math.random() - 0.5) * 0.7; brim.v[k * 3 + 1] = Math.random() * 0.3; brim.v[k * 3 + 2] = (Math.random() - 0.5) * 0.7; brim.life[k] = 0.7; } }
   let any = false;
   for (let k = 0; k < brim.n; k++) { if (brim.life[k] <= 0) continue; any = true; brim.life[k] -= dt; brim.v[k * 3 + 1] -= 9.8 * dt;
     arr[k * 3] += brim.v[k * 3] * dt; arr[k * 3 + 1] += brim.v[k * 3 + 1] * dt; arr[k * 3 + 2] += brim.v[k * 3 + 2] * dt; if (brim.life[k] <= 0) arr[k * 3 + 1] = -80; }
-  if (any || on || held) a.needsUpdate = true;
+  if (any || on || held || reelOn || jf) a.needsUpdate = true;
+}
+// after dark he switches on a cap-mounted headlamp: a warm lens on the front of the cap and a soft beam where he looks (no real light, so phones pay almost nothing)
+const headlamp = (() => {
+  const g = new THREE.Group(); g.visible = false;
+  const house = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.022, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1c1f, roughness: 0.5 })); g.add(house);
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.012, 16), new THREE.MeshBasicMaterial({ color: 0xfff1c4, fog: false })); lens.position.z = 0.0115; g.add(lens);
+  const cg = new THREE.ConeGeometry(0.7, 3.2, 20, 1, true).translate(0, -1.6, 0).rotateX(-Math.PI / 2), cp = cg.attributes.position, col = [];
+  for (let k = 0; k < cp.count; k++) { const t = Math.min(1, cp.getZ(k) / 3.2), v = Math.pow(1 - t, 1.6); col.push(v, v * 0.95, v * 0.8); }
+  cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const beam = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  beam.position.z = 0.012; beam.frustumCulled = false; g.add(beam);
+  return { g, beam, lens, parented: false };
+})();
+// the bilge pump: in the rain it kicks on every so often and pees a thin stream out of the outlet near the stern into the lake
+const bilge = (() => {
+  const pts = []; for (let i = 0; i <= 14; i++) { const t = i / 14; pts.push(new V3(1.205 + 0.34 * t, 0.3 + 0.05 * t - 0.33 * t * t, -2.3)); }
+  const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.009, 6, false);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xd4e6ee, transparent: true, opacity: 0, depthWrite: false })); m.visible = false; m.renderOrder = 5;
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 14), new THREE.MeshStandardMaterial({ color: 0xc8ccd0, metalness: 0.9, roughness: 0.3 })); ring.rotation.z = Math.PI / 2; ring.position.set(1.2, 0.3, -2.3);
+  if (!LAKE.salt) { boat.add(m); boat.add(ring); }
+  return { m, t: -1, next: 14, splT: 0 };
+})();
+function updateBilge(dt) {
+  if (LAKE.salt) return;
+  bilge.next -= dt; if (bilge.t < 0 && bilge.next < 0 && wet.k > 0.35 && G.mode !== 'menu') { bilge.t = 0; bilge.next = 35 + Math.random() * 30; }
+  if (bilge.t < 0) { bilge.m.visible = false; return; }
+  bilge.t += dt; const on = Math.min(1, bilge.t / 0.4, (7 - bilge.t) / 0.8); if (bilge.t > 7) { bilge.t = -1; bilge.m.visible = false; return; }
+  bilge.m.visible = true; bilge.m.material.opacity = 0.5 * on; bilge.m.scale.set(1, 1 + Math.sin(U.uTime.value * 23) * 0.03, 1 + Math.sin(U.uTime.value * 17) * 0.15);
+  bilge.splT -= dt; if (bilge.splT < 0 && on > 0.5) { bilge.splT = 0.35 + Math.random() * 0.3; splash(boat.localToWorld(new V3(1.53, 0, -2.3)).setY(0), 0.04, false, false); }
+}
+// the shallow-water anchors on the transom: once the boat sits still while he fishes, their black spikes drive down into the bottom; they pull up when he trolls or runs
+const spikes = (() => {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0x0c0d10, roughness: 0.35, metalness: 0.3, clearcoat: 0.6 }), list = [];
+  const g = new THREE.CylinderGeometry(0.018, 0.022, 1, 10).translate(0, -0.5, 0);
+  for (const sx of [-1, 1]) { const sp = new THREE.Mesh(g, m); sp.position.set(sx * 0.72, 0.2, -3.0); sp.scale.y = 0.001; sp.visible = false; if (!LAKE.salt) boat.add(sp); list.push(sp); }
+  return { list, k: 0, still: 0 };
+})();
+function updateSpikes(dt) {
+  if (LAKE.salt) return; const S = spikes, fishing = G.mode === 'aim' || G.mode === 'charge' || G.mode === 'flight' || G.mode === 'retrieve' || G.mode === 'bite' || G.mode === 'fight' || G.mode === 'catch' || G.mode === 'release' || G.mode === 'keep';
+  const still = fishing && Math.abs(B.speed) < 0.05 && B.drift.length() < 0.05 && Math.hypot(I.trollX || 0, I.trollY || 0) < 0.05;
+  S.still = still ? S.still + dt : 0; const tgt = S.still > 2.5 ? 1 : 0, k0 = S.k; S.k += clamp(tgt - S.k, -dt / 0.9, dt / 1.6);
+  // a little splash where each spike punches in, and again as it pulls clear
+  if ((k0 < 0.12) !== (S.k < 0.12) && !G.camUnder) for (const sp of S.list) splash(boat.localToWorld(sp.position.clone()).setY(0), 0.07, false, false);
+  if (tgt === 0 && S.k > 0.02 && S.k < 0.98 && Math.random() < dt * 14) { const sp = S.list[Math.random() < 0.5 ? 0 : 1], p = boat.localToWorld(sp.position.clone()); const arr = brim.pts.geometry.attributes.position.array, k = brim.i++ % brim.n;
+    arr[k * 3] = p.x; arr[k * 3 + 1] = Math.max(0.05, p.y - 0.25 + Math.random() * 0.2); arr[k * 3 + 2] = p.z; brim.v[k * 3] = (Math.random() - 0.5) * 0.05; brim.v[k * 3 + 1] = 0; brim.v[k * 3 + 2] = (Math.random() - 0.5) * 0.05; brim.life[k] = 0.4; brim.pts.geometry.attributes.position.needsUpdate = true; } // water running off the spikes as they come up
+  for (const sp of S.list) { if (S.k < 0.002) { sp.visible = false; continue; } sp.visible = true; const wp = boat.localToWorld(sp.position.clone()), floor = heightAt(wp.x, wp.z);
+    const reach = clamp(wp.y - floor, 0.3, 2.6); sp.scale.y = Math.max(0.001, reach * S.k); }
+}
+// rain hitting the boat: little crowns of spray popping up all over the front and rear decks
+const deckRain = (() => {
+  const n = 48, c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 6, 16, 16, 15); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xc8d4dc }), n);
+  m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); m.frustumCulled = false; m.renderOrder = 6; m.count = 0;
+  if (!LAKE.salt) boat.add(m);
+  return { m, p: Array.from({ length: n }, () => ({ t: 9, x: 0, z: 0 })), acc: 0, mx: new THREE.Matrix4(), col: new THREE.Color() };
+})();
+function updateDeckRain(dt) {
+  if (LAKE.salt) return; const D = deckRain, k = G.weather.rain && G.mode !== 'menu' ? wet.k : 0;
+  if (k < 0.05 && D.m.count === 0) return;
+  D.acc += dt * 60 * k * (G.weather.name && /Thunder|Heavy/.test(G.weather.name) ? 1.8 : 1);
+  while (D.acc > 1) { D.acc -= 1; const q = D.p.find((x) => x.t > 0.3); if (!q) break; q.t = 0; q.x = (Math.random() * 2 - 1) * 0.85; q.z = Math.random() < 0.6 ? 0.7 + Math.random() * 2.0 : -2.5 + Math.random() * 0.9; }
+  let n = 0; for (const q of D.p) { if (q.t > 0.3) continue; q.t += dt; const u = q.t / 0.3, sc = (0.02 + u * 0.07) * DRS;
+    D.mx.makeScale(sc, 1, sc).setPosition(q.x, DRY, q.z); D.m.setMatrixAt(n, D.mx); D.col.setScalar((1 - u) * 0.8); D.m.setColorAt(n, D.col); n++; }
+  D.m.count = n; D.m.instanceMatrix.needsUpdate = true; if (D.m.instanceColor) D.m.instanceColor.needsUpdate = true;
+}
+let glassK = 0; const DECKY = 0.43, DRY = 0.437, DRS = 1;
+function updateHeadlamp() {
+  const hb = angler.userData.headBone; if (!hb) return;
+  const h = G.clock / 60, dark = clamp((h - 19.3) / 0.9, 0, 1) + clamp((5.8 - h) / 0.8, 0, 1);
+  const on = dark > 0.05 && angler.visible && !(VR && VR.active) && G.mode !== 'menu';
+  // after sundown the sunglasses come off his eyes and get pushed up onto the cap
+  if (hb.userData.glassUp) { glassK += ((dark > 0.25 ? 1 : 0) - glassK) * Math.min(1, 0.03 * 1.8); hb.userData.glassUp(glassK * glassK * (3 - 2 * glassK)); }
+  if (!headlamp.parented) { // fix the lamp to the front of the cap once, in the head bone's own frame
+    angler.updateMatrixWorld(true); const fw = new V3(Math.sin(angler.rotation.y + B.heading), 0, Math.cos(angler.rotation.y + B.heading));
+    const wp = hb.getWorldPosition(new V3()).addScaledVector(fw, 0.15).addScaledVector(UP, 0.118);
+    const look = new THREE.Matrix4().lookAt(wp.clone().add(fw.clone().add(new V3(0, -0.36, 0))), wp, UP); // +z of the lamp toward his line of sight, tipped down
+    const wq = new THREE.Quaternion().setFromRotationMatrix(look), hq = hb.getWorldQuaternion(new THREE.Quaternion());
+    hb.add(headlamp.g); headlamp.g.position.copy(hb.worldToLocal(wp.clone())); headlamp.g.quaternion.copy(hq.invert().multiply(wq)); headlamp.parented = true;
+  }
+  headlamp.g.visible = on; headlamp.beam.material.opacity = on ? 0.16 * Math.min(1, dark) * (G.weather && G.weather.rain ? 1.4 : 1) : 0;
 }
 let gaspK = 0, bowK = 0; const flop = { t: -1, next: 1.5, dur: 0.6 };
 function updateRod(dt) {
@@ -2212,7 +2340,9 @@ function updateRod(dt) {
   }
   angler.userData.steer = G.mode === 'drive' ? I.steer * clamp(Math.abs(B.speed) / 10, 0, 1) : 0;
   angler.userData.speedK = G.mode === 'drive' ? clamp(Math.abs(B.speed) / 14, 0, 1) * (0.5 + 0.5 * clamp(waveState.amp * 4, 0, 1)) : 0;
-  updateBrimDrips(dt);
+  updateBrimDrips(dt); updateHeadlamp(); updateBilge(dt); updateDeckRain(dt); updateSpikes(dt); RAINK.value = wet.k; U.uRainK.value = wet.k;
+  { const ud = angler.userData; if (G.mode === 'fight') ud.fightT = (ud.fightT || 0) + dt; else if (ud.fightT) { ud.winded = Math.max(ud.winded || 0, clamp((ud.fightT - 12) / 30, 0, 1)); ud.fightT = 0; }
+    if (ud.winded) ud.winded = Math.max(0, ud.winded - dt / 14); }
   { const handling = G.hooked && (G.mode === 'catch' || G.mode === 'keep' || G.mode === 'release'); // hands wet from the fish, drying over a minute; wiping them on his jeans dries them fast; rain keeps them damp
     HANDWET.value = handling ? Math.min(1, HANDWET.value + dt * 3) : Math.max(0.55 * (wet.k || 0), HANDWET.value - dt * (slimeWipe.t >= 0 ? 0.45 : 1 / 50)); }
   { const gt = (G.mode === 'catch' || G.mode === 'keep') ? 1 : 0; gaspK += (gt - gaspK) * Math.min(1, dt * (gt ? 2 : 6)); setHookedGasp(gaspK);
@@ -2243,6 +2373,11 @@ function updateRod(dt) {
       if (skyGlance.t < 0) { skyGlance.next -= dt; if (skyGlance.next < 0) { skyGlance.t = 0; skyGlance.next = 16 + Math.random() * 20; } }
       else { skyGlance.t += dt; if (skyGlance.t < 1.8) { const hp = angler.getWorldPosition(new V3()); look = hp.add(new V3(Math.cos(1.1) * -30, 26, Math.sin(1.1) * -30)); } else skyGlance.t = -1; }
     } else skyGlance.t = -1;
+    // a big fish crashing the surface nearby: a beat to react, then his head whips round to the rings and stays there a couple of seconds
+    if (riseLook.t >= 0) { riseLook.t += dt; if (riseLook.t > 2.6 || !(G.mode === 'aim' || G.mode === 'retrieve' || G.mode === 'charge') || G.F) riseLook.t = -1; else if (riseLook.t > 0.28) look = riseLook.pos; }
+    if (L.fly) look = L.pos.clone(); // eyes on the lure as it comes flying back at him
+    if (dragChk.t > 0.15 && dragChk.t < 1.6) look = rodBase.clone().addScaledVector(right, 0.08); // eyes down on the reel while he sets it
+    angler.userData.snapLook = riseLook.t > 0.28;
     angler.userData.look = look;
     angler.userData.castKind = G.castKind;
     angler.userData.tension = G.mode === 'fight' && G.F ? clamp(G.F.Td / Math.max(1, G.drag), 0, 1.4) : 0;
@@ -2256,11 +2391,17 @@ function updateRod(dt) {
   let pitch = 0.85, yawOff = 0, bend = 0, lineDir = new V3(0, -1, 0);
   if (G.mode === 'charge') pitch = 0.85 + G.power * 1.2;
   if (G.mode === 'retrieve' || G.mode === 'bite') { pitch = 0.45 - clamp(I.rodY || 0, -0.5, 1) * 0.32; yawOff = -(I.rodX || 0) * 0.5; } // the rod follows the left stick
+  // reeling a crankbait, spinnerbait or other wobbling lure, the rod tip throbs with its beat
+  if (G.mode === 'retrieve' && I.primary && L.state === 'water') { const lu = LURES[G.lure]; if (lu && lu.action === 'steady') { const tt = U.uTime.value, nz = lu.noise || 0.5; bend += (0.03 + 0.05 * nz) * (0.6 + 0.4 * Math.sin(tt * 41)); pitch += Math.sin(tt * 37) * 0.007 * nz; } }
+  // hung up on a stump or rock: reeling loads the rod right over against it, the tip trembling with the strain, and he leans back on it
+  if (G.mode === 'retrieve' && L.snagged && L.state === 'water') { const k = I.primary ? 0.5 + 0.35 * clamp((L.snagT || 0) / 2.5, 0, 1) : 0.2; bend = Math.max(bend, k); pitch += (I.primary ? 0.28 : 0.08) + Math.sin(U.uTime.value * 31) * 0.012 * k; angler.userData.snagPull = I.primary ? k : 0; } else angler.userData.snagPull = 0;
+  if (G.mode === 'bite') pitch -= 0.18 * clamp((G.biteT || 0) * 3, 0, 1); // he drops the rod tip toward the fish, giving it a beat before he sets
   if (G.mode === 'fight') { pitch = 1.0 + (G.F && G.F.pumpK ? G.F.pumpK * 0.5 : 0); yawOff = -I.steer * 0.7; bend = clamp(G.F ? G.F.Td / G.line : 0, 0, 1) * 1.2 + 0.1 + (G.F ? Math.min(0.35, G.F.shock / Math.max(1, G.F.power) * 0.6) * Math.sin(U.uTime.value * 38) : 0); }
   // when the fish jumps he bows to it: rod tip dropped toward the water and a lean forward, so the fish can't throw the hook against a tight line
   { const F = G.F, bt = G.mode === 'fight' && F && F.jumpT >= 0 ? Math.sin(Math.PI * Math.min(1, F.jumpT / Math.max(0.3, F.jumpDur || 1))) : 0;
     bowK += (bt - bowK) * Math.min(1, dt * 9); if (bowK > 0.01) pitch -= 0.85 * bowK; angler.userData.bow = bowK; }
   if (G.mode === 'drive') pitch = 1.2;
+  if (rodRecoil.t >= 0 && rodRecoil.t < 0.4) pitch += rodRecoil.a * 0.55 * (1 - rodRecoil.t / 0.4); // the tip flies up as the load lets go
   rodKick *= Math.exp(-dt * 6);
   rodPitch += (pitch + rodKick - rodPitch) * Math.min(1, dt * (G.mode === 'flight' ? 20 : 8));
   rodYaw += (yawOff - rodYaw) * Math.min(1, dt * 5);
@@ -2299,7 +2440,11 @@ function updateRod(dt) {
     angler.userData.leftHand(rest0.lerp(butt, k * k * (3 - 2 * k)));
   } else {
     // left hand on the reel: turns the handle in little circles while reeling
-    const cranking = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary;
+    // waiting at the bow he now and then gives the handle a turn or two out of habit, taking up slack
+    if (G.mode === 'aim' && idleCrank.t < 0 && capTug.t < 0 && browWipe.t < 0 && dragChk.t < 0 && !((angler.userData.walkK || 0) > 0.2)) { idleCrank.next -= dt; if (idleCrank.next < 0) { idleCrank.t = 0; idleCrank.next = 14 + Math.random() * 18; } }
+    if (idleCrank.t >= 0) { idleCrank.t += dt; if (idleCrank.t > 1.3 || G.mode !== 'aim') idleCrank.t = -1; }
+    if (idleCrank.engage > 0) idleCrank.engage -= dt;
+    const cranking = ((G.mode === 'retrieve' || G.mode === 'fight') && I.primary) || idleCrank.t >= 0 || idleCrank.engage > 0;
     crankA += cranking ? dt * (6 + REEL[G.reel - 1] * 9) : 0; crankK += ((cranking ? 1 : 0) - crankK) * Math.min(1, dt * 8);
     const ax2 = new V3().crossVectors(d0, right).normalize();
     const reelT = rodBase.clone().addScaledVector(d0, 0.1).addScaledVector(UP, -0.03).addScaledVector(right, 0.05 * crankK).addScaledVector(ax2, Math.sin(crankA) * 0.045 * crankK).addScaledVector(d0, Math.cos(crankA) * 0.045 * crankK);
@@ -2312,6 +2457,20 @@ function updateRod(dt) {
       const brim = hp.addScaledVector(fw, 0.15).addScaledVector(UP, 0.07 - Math.max(0, Math.sin(capTug.t * 7)) * 0.015 * w);
       reelT.lerp(brim, w * w * (3 - 2 * w));
     }
+    // after losing one: thumb and fingers on the star drag beside the handle, turning it a couple of clicks
+    if (dragChk.wait >= 0) { dragChk.wait -= dt; if (G.mode !== 'aim' && G.mode !== 'retrieve') dragChk.wait = -1; else if (dragChk.wait < 0) dragChk.t = 0; }
+    if (dragChk.t >= 0) { dragChk.t += dt; const u = dragChk.t / 1.8; if (u >= 1 || (G.mode !== 'aim' && G.mode !== 'retrieve') || capTug.t >= 0) dragChk.t = -1;
+      else { const w = Math.min(1, u / 0.22, (1 - u) / 0.22), e = w * w * (3 - 2 * w), tw = Math.max(0, Math.sin(dragChk.t * 9)) * 0.018 * (u > 0.25 && u < 0.8 ? 1 : 0);
+        const star = rodBase.clone().addScaledVector(d0, 0.07).addScaledVector(right, 0.075).addScaledVector(UP, -0.015 + tw).addScaledVector(d0, tw * 0.6); reelT.lerp(star, e); } }
+    // on a hot, bright middle of the day he sometimes drags the back of his wrist across his brow under the cap
+    const hot = !G.weather.rain && (G.weather.cloud || 0) < 0.5 && G.clock / 60 > 11 && G.clock / 60 < 17;
+    if (G.mode === 'aim' && hb && hot && capTug.t < 0 && !((angler.userData.walkK || 0) > 0.2)) { browWipe.next -= dt; if (browWipe.next < 0 && browWipe.t < 0) { browWipe.t = 0; browWipe.next = 35 + Math.random() * 30; } }
+    if (browWipe.t >= 0) {
+      browWipe.t += dt; const u = browWipe.t / 1.7; if (u >= 1 || G.mode !== 'aim') browWipe.t = -1;
+      else { const w = Math.min(1, u / 0.28, (1 - u) / 0.25), e = w * w * (3 - 2 * w), fw = new V3(Math.sin(angler.rotation.y + B.heading), 0, Math.cos(angler.rotation.y + B.heading)), lf = new V3(fw.z, 0, -fw.x);
+        const sweep = Math.sin(Math.min(1, Math.max(0, (u - 0.25) / 0.5)) * Math.PI) * 0.09; // across the forehead from his left temple toward the middle
+        const brow = hb.getWorldPosition(new V3()).addScaledVector(fw, 0.13).addScaledVector(UP, 0.07).addScaledVector(lf, 0.07 - sweep);
+        reelT.lerp(brow, e); } }
     // after he lets a fish go or drops it in the livewell, he wipes the slime off his hand on the front of his jeans
     if (slimeWipe.pend && G.mode === 'aim' && (angler.userData.walkK || 0) < 0.15) { slimeWipe.pend = false; slimeWipe.t = 0; } // once he is back on his feet at the bow
     const tl = angler.userData.thighL, cl = angler.userData.calfL;
@@ -2334,15 +2493,23 @@ function updateRod(dt) {
     if (ft < 0.1) { lineDir = dir.clone().negate().add(new V3(0, -0.3, 0)).addScaledVector(right, -0.7).normalize(); bend = Math.max(bend, 0.75 * pw); }
     else { const w = Math.cos((ft - 0.1) * 30), amp = 0.6 * pw * Math.exp(-(ft - 0.1) * 6); lineDir = (w > 0 ? dir.clone().add(new V3(0, -0.5, 0)).addScaledVector(right, 0.6) : dir.clone().negate().add(new V3(0, -0.2, 0)).addScaledVector(right, -0.6)).normalize(); bend = Math.max(bend, amp * Math.abs(w)); }
   }
+  // the fish comes off a loaded rod: it springs back up past straight, whips over his shoulder and shivers back and forth before going still
+  else if (rodRecoil.t >= 0 && rodRecoil.t < 1.1) { const rt = rodRecoil.t, w = -Math.sin(rt * 22), amp = rodRecoil.a * Math.exp(-rt * 4.5);
+    lineDir = (w > 0 ? dir.clone().add(new V3(0, -0.6, 0)) : dir.clone().negate().add(new V3(0, -0.15, 0))).normalize(); bend = Math.max(bend, amp * Math.abs(w)); }
   else if (G.mode === 'charge') { lineDir = dir.clone().negate().add(new V3(0, -0.45, 0)).addScaledVector(right, -0.75).normalize(); bend = Math.max(bend, 0.08 + G.power * 0.32); }
   if (L.state !== 'rod' && !castFlex) { lineDir = L.pos.clone().sub(rodBase).normalize(); if (G.mode === 'retrieve' && I.primary) bend = Math.max(bend, 0.12); if (G.mode === 'bite') bend = 0.5; }
-  const vis = G.mode !== 'drive' && G.mode !== 'menu' && G.mode !== 'catch' && G.mode !== 'release' && G.mode !== 'keep';
+  const vis = G.mode !== 'drive' && G.mode !== 'menu' && !(G.mode === 'catch' && !(G.hooked && G.hooked.mesh)) && G.mode !== 'release' && G.mode !== 'keep';
   if (VR && VR.active && vis) { // the rod is in your right hand
     const vb = new V3(), vd = new V3();
     if (VR.rodPose(vb, vd)) { rodBase.copy(vb); d0.copy(vd); }
   }
-  const spinning = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary ? REEL[G.reel - 1] * dt * 22 : 0;
+  if (rodRecoil.t >= 0) { rodRecoil.t += dt; if (rodRecoil.t > 1.1) rodRecoil.t = -1; }
+  rodRecoil.last = G.mode === 'fight' ? bend : rodRecoil.last * 0.9;
+  const spinning = ((G.mode === 'retrieve' || G.mode === 'fight') && I.primary) || idleCrank.t >= 0 || idleCrank.engage > 0 ? REEL[G.reel - 1] * dt * 22 : 0;
   rodTip.copy(rod.pose(rodBase, (i, n) => { const s = (i + 0.5) / n; return tmpA.copy(d0).lerp(lineDir, clamp(bend * s * s, 0, 0.95)).normalize(); }, vis, spinning));
+  // running between spots the rod doesn't vanish: it lies strapped down along the front deck, tip forward, the lure hooked in the keeper
+  if (G.mode === 'drive' && !LAKE.salt && !(VR && VR.active)) { boat.updateMatrixWorld(); const db = boat.localToWorld(new V3(-0.78, DECKY, -0.15)), dd = boat.localToWorld(new V3(-0.7, DECKY, 2.0)).sub(db).normalize();
+    rodTip.copy(rod.pose(db, () => dd, true, 0)); }
 
   // line
   const a = lineGeo.attributes.position.array;
@@ -2352,6 +2519,11 @@ function updateRod(dt) {
   if (L.state === 'flight') sag = dist * 0.03;
   else if (L.state === 'water') sag = G.F ? (G.F.slack ? dist * 0.12 : (1 - clamp(G.F.Td / G.line, 0, 1)) * dist * 0.04) : (I.primary ? dist * 0.02 : dist * 0.07);
   const ctrl = tmpB.copy(rodTip).lerp(end, 0.5); ctrl.y -= sag;
+  // a slack line bellies out downwind, and shivers a little in the gusts
+  { const wb = sag * clamp((G.wind || 0) / 14, 0, 1.2) * 0.9 * (1 + Math.sin(U.uTime.value * 6.3) * 0.08); ctrl.x += Math.cos(1.1) * wb; ctrl.z += Math.sin(1.1) * wb; }
+  // a big fish tearing off against the drag: the tight line hums, a fast fine shiver along its middle
+  if (G.F && G.mode === 'fight') { const tn = clamp(G.F.Td / Math.max(1, G.line), 0, 1.2), hum = Math.max(0, tn - 0.55) * 0.05 * Math.min(1, dist / 6);
+    if (hum > 0) { const tt = U.uTime.value, dx = end.x - rodTip.x, dz = end.z - rodTip.z, dl = Math.hypot(dx, dz) || 1; ctrl.x += (-dz / dl) * Math.sin(tt * 71) * hum; ctrl.z += (dx / dl) * Math.sin(tt * 71) * hum; ctrl.y += Math.sin(tt * 53) * hum * 0.6; } }
   for (let i = 0; i < LINE_PTS; i++) {
     const t = i / (LINE_PTS - 1), u = 1 - t;
     a[i * 3] = u * u * rodTip.x + 2 * u * t * ctrl.x + t * t * end.x;
@@ -3207,4 +3379,4 @@ function boot(d) {
 }
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
 Online.init({ G, LAKE, LAKES, chooseLake, WEATHERS, startGame, toast, lbOz, show, speciesName: (id) => (SPECIES_ALL.find((x) => x.id === id) || { name: id }).name, lakeName: (id) => (LAKES.find((l) => l.id === id) || { name: id }).name });
-window.__cover = cover; window.__rl = { get VR() { return VR; }, vrApplyPerf: (s) => vrApplyPerf(s), xrFrame: (d) => xrFrame(d), vrPanels: () => vrPanels(), G, B, L, fishes, step, assetsReady, rodTip, rodBase, skyBlend, world, shorePoint, heightAt, tie: () => tieLure(), lureObj, landFish: () => landFish(), startFight: (f) => startFight(f), renderer, scene, camera, startGame, I, render: () => { updateEnvMap(); renderReflection(); composer.render(); } };
+window.__cover = cover; window.__rl = { bilge, deckRain, spikes, idleCrank, brimPool: brim, riseLook, rodRecoil, dragChk, endFight, rodObj: rod, get VR() { return VR; }, vrApplyPerf: (s) => vrApplyPerf(s), xrFrame: (d) => xrFrame(d), vrPanels: () => vrPanels(), G, B, L, fishes, step, assetsReady, rodTip, rodBase, skyBlend, world, shorePoint, heightAt, tie: () => tieLure(), lureObj, landFish: () => landFish(), startFight: (f) => startFight(f), renderer, scene, camera, startGame, I, render: () => { updateEnvMap(); renderReflection(); composer.render(); } };
