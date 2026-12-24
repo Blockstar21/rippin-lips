@@ -219,6 +219,7 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
 <div class="hud panel" id="br"><small>Lure</small><div id="lureName">—</div><small id="lureInfo"></small><div id="reelSpd"></div></div>
 <div class="hud" id="prompt"></div>
 <div class="hud" id="toast"></div>
+<div id="gpuMsg" style="display:none;position:fixed;inset:0;z-index:60;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(6,14,20,.82);color:#f2ead8;font:600 16px system-ui,sans-serif;text-align:center;padding:24px">Your phone needed its graphics memory back. Restoring the lake…<button id="gpuReload" onclick="location.reload()" style="display:none;font:700 16px system-ui,sans-serif;padding:12px 22px;border-radius:10px;border:0;background:#e2722a;color:#fff">Reload the game</button></div>
 <div class="hud panel" id="mpBoard" hidden><div class="row"><b>Live standings</b><span id="mpBoardTime"></span></div><table id="mpBoardT" class="board"></table></div>
 <div class="hud panel" id="wpHud"><i id="wpArrow">&#10148;</i><span id="wpDist"></span></div>
 <div class="hud" id="power"><div></div></div>
@@ -258,7 +259,7 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
     <small id="onlineOff" hidden>Online tournaments and accounts work on the public game site.</small>
   </div>
   <p id="best" style="font-size:14px;opacity:.8"></p>
-  <p id="ver" style="font-size:12px;opacity:.55;margin:2px 0 0">Update 117</p>
+  <p id="ver" style="font-size:12px;opacity:.55;margin:2px 0 0">Update 129</p>
 </div></div>
 
 <div class="screen" id="help"><div class="card">
@@ -368,7 +369,7 @@ body.inmenu .hud,body.inmenu #touch{display:none!important}
 
 <!-- each game update bumps v so phones never run a mix of old and new files -->
 <script src="quest.js"></script>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./js/assets.js":"./js/assets.js?v=117","./js/audio.js":"./js/audio.js?v=117","./js/fish.js":"./js/fish.js?v=117","./js/gear.js":"./js/gear.js?v=117","./js/impostor.js":"./js/impostor.js?v=117","./js/lakes.js":"./js/lakes.js?v=117","./js/life.js":"./js/life.js?v=117","./js/online.js":"./js/online.js?v=117","./js/upgrade.js":"./js/upgrade.js?v=117","./js/world.js":"./js/world.js?v=117","./js/vr.js":"./js/vr.js?v=117"}}</script>
-<script type="module" src="js/main.js?v=117"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./js/assets.js":"./js/assets.js?v=129","./js/audio.js":"./js/audio.js?v=129","./js/fish.js":"./js/fish.js?v=129","./js/gear.js":"./js/gear.js?v=129","./js/impostor.js":"./js/impostor.js?v=129","./js/lakes.js":"./js/lakes.js?v=129","./js/life.js":"./js/life.js?v=129","./js/online.js":"./js/online.js?v=129","./js/upgrade.js":"./js/upgrade.js?v=129","./js/world.js":"./js/world.js?v=129","./js/vr.js":"./js/vr.js?v=129"}}</script>
+<script type="module" src="js/main.js?v=129"></script>
 </body>
 </html>

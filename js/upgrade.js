@@ -152,6 +152,22 @@ export function detailAngler(model) {
             float stack = 1.0 - smoothstep(0.1, 0.2, b.y);
             diffuseColor.rgb *= 1.0 + 0.32 * wear + 0.25 * whisk - 0.25 * stack; }`);
         }
+        if (kind === 'knit') { // the shirt's button placket: a stitched band down the front and pearl buttons with two holes, raised into the lighting
+          sh.vertexShader = 'varying vec3 vShirt;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvShirt = position;');
+          sh.fragmentShader = 'varying vec3 vShirt;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          { vec3 b = vShirt; float front = smoothstep(0.04, 0.07, b.z) * smoothstep(0.92, 0.95, b.y) * (1.0 - smoothstep(1.335, 1.35, b.y));
+            float ax = abs(b.x), band = (1.0 - smoothstep(0.0125, 0.0135, ax)) * front;
+            float stitch = band * step(0.5, fract(b.y * 260.0)) * (1.0 - smoothstep(0.0003, 0.0007, abs(ax - 0.0105)));
+            float yk = b.y - 1.325, cell = yk - floor(yk / 0.075 + 0.5) * 0.075; vec2 q = vec2(b.x, cell);
+            float rb = length(q), btn = (1.0 - smoothstep(0.0048, 0.0056, rb)) * front * step(b.y, 1.33);
+            float holes = btn * (1.0 - smoothstep(0.0007, 0.001, min(length(q - vec2(0.0016, 0.0)), length(q + vec2(0.0016, 0.0)))));
+            float h = btn * (0.0012 * sqrt(max(0.0, 1.0 - rb * rb / 0.000031))) + band * 0.0004 - holes * 0.0008;
+            vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition), R1 = cross(sY, normal), R2 = cross(normal, sX);
+            float det = dot(sX, R1); vec3 nb = abs(det) * normal - sign(det) * (dFdx(h) * R1 + dFdy(h) * R2); if (dot(nb, nb) > 1e-30) normal = normalize(nb);
+            diffuseColor.rgb *= 1.0 - 0.06 * band - 0.25 * stitch;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.78), btn * 0.9);
+            diffuseColor.rgb *= 1.0 - 0.6 * holes; }`);
+        }
         if (kind === 'canvas') { // the jacket's hem lifts and ripples in the breeze; sleeves and shoulders stay put
           sh.uniforms.uTime = U.uTime;
           sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -173,17 +189,17 @@ export function detailAngler(model) {
             float h = fe * we * 0.0024 + fc * wc * 0.0016;
             vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition), R1 = cross(sY, normal), R2 = cross(normal, sX);
             float det = dot(sX, R1); vec3 grad = sign(det) * (dFdx(h) * R1 + dFdy(h) * R2);
-            normal = normalize(abs(det) * normal - grad);
+            vec3 nb = abs(det) * normal - grad; if (dot(nb, nb) > 1e-30) normal = normalize(nb);
             diffuseColor.rgb *= 1.0 - 0.16 * max(0.0, -fe) * we - 0.12 * max(0.0, -fc) * wc; }`);
         }
         sh.fragmentShader = 'uniform sampler2D uWeave; uniform float uWeaveRep;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           #ifdef USE_UV
           { vec3 wv = texture2D(uWeave, vUv * uWeaveRep).xyz * 2.0 - 1.0; vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); vec2 tx = dFdx(vUv), ty = dFdy(vUv);
-            vec3 T = normalize(dpx * ty.y - dpy * tx.y), Bt = normalize(cross(normal, T)); normal = normalize(normal + (T * wv.x + Bt * wv.y) * 0.35); }
+            vec3 T0 = dpx * ty.y - dpy * tx.y; if (dot(T0, T0) > 1e-30) { vec3 T = normalize(T0), B0 = cross(normal, T); if (dot(B0, B0) > 1e-12) normal = normalize(normal + (T * wv.x + normalize(B0) * wv.y) * 0.35); } }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'weave-' + kind + (kind === 'canvas' ? '-hem-folds' : kind === 'denim' ? '-worn' : ''); m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'weave-' + kind + (kind === 'canvas' ? '-hem-folds' : kind === 'denim' ? '-worn' : '-placket'); m.needsUpdate = true;
     }
     if (/Cloth_boots/.test(m.name) && o.isSkinnedMesh) {
       // boots: a gum rubber sole with a tread edge, a pale welt stitch above it and scuffed toes, read from the bind pose
@@ -195,10 +211,20 @@ export function detailAngler(model) {
             float tread = step(0.5, fract(vBoot.z * 160.0)) * (1.0 - smoothstep(0.004, 0.008, vBoot.y));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.29, 0.15) * (1.0 - tread * 0.35), sole);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.72, 0.6), weltK * 0.8 * step(0.0, sin(vBoot.z * 900.0)));
-            diffuseColor.rgb *= 1.0 - smoothstep(0.15, 0.21, vBoot.z) * (1.0 - sole) * 0.25; }`)
+            diffuseColor.rgb *= 1.0 - smoothstep(0.15, 0.21, vBoot.z) * (1.0 - sole) * 0.25;
+            // laces criss-crossing up the instep between two rows of brass eyelets
+            float u = (abs(vBoot.x) - 0.185) / 0.016, yv = vBoot.y;
+            float zf = yv < 0.1 ? mix(0.11, 0.063, (yv - 0.06) / 0.04) : mix(0.063, 0.058, (yv - 0.1) / 0.04);
+            float inst = (1.0 - smoothstep(0.85, 1.05, abs(u))) * smoothstep(0.058, 0.066, yv) * (1.0 - smoothstep(0.142, 0.15, yv)) * smoothstep(zf - 0.014, zf - 0.006, vBoot.z);
+            float ph = fract(yv * 62.0), cr = min(abs(ph - 0.5 - u * 0.42), abs(ph - 0.5 + u * 0.42));
+            float lace = inst * (1.0 - smoothstep(0.06, 0.11, cr)) * (1.0 - smoothstep(0.75, 0.9, abs(u)));
+            float eye = inst * (1.0 - smoothstep(0.12, 0.2, length(vec2((abs(u) - 0.88) * 0.26, ph - 0.5))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.82, inst * 0.5);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.5, 0.33), lace);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.58, 0.3), eye * 0.9); }`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, 1.0 - smoothstep(0.02, 0.024, vBoot.y));');
       };
-      m.customProgramCacheKey = () => 'boots-sole'; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'boots-sole-laces'; m.needsUpdate = true;
     }
     if (m.name === 'Skin' && o.isSkinnedMesh) {
       m.roughness = 0.55; nailMask(o);
@@ -222,8 +248,16 @@ export function detailAngler(model) {
             vec3 cq = vec3(ax - 0.046, b.y - 1.516, b.z - 0.124); float cheek = exp(-dot(cq, cq) / 0.00045) * step(0.1, b.z);
             float ear = smoothstep(0.068, 0.074, ax) * smoothstep(1.505, 1.515, b.y) * (1.0 - smoothstep(1.57, 1.585, b.y)) * smoothstep(0.005, 0.02, b.z) * (1.0 - smoothstep(0.06, 0.075, b.z));
             float sun = clamp(nose * 0.9 + cheek * 0.7 + ear * 0.75, 0.0, 1.0) * (1.0 - lips);
-            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.07, 0.84, 0.8), sun * 0.75); }`)
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.35, 0.6, vNail.x));')
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.07, 0.84, 0.8), sun * 0.75);
+            // lips: a little more rose than the face, deepest toward the middle, with a faint darker rim where they meet the skin
+            float lipE = (1.0 - smoothstep(0.72, 1.0, length(vec2(ax / 0.027, (b.y - 1.4895) / 0.0125)))) * smoothstep(0.11, 0.125, b.z);
+            float lipC = (1.0 - smoothstep(0.004, 0.026, ax)) * lipE, rim = lipE * (1.0 - lipE) * 4.0;
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.8, 0.8), lipE * 0.55 + lipC * 0.2);
+            diffuseColor.rgb *= 1.0 - rim * 0.1; }`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.35, 0.6, vNail.x));
+          { vec3 b = vSkinB; float lp = (1.0 - smoothstep(0.72, 1.0, length(vec2(abs(b.x) / 0.027, (b.y - 1.4895) / 0.0125)))) * smoothstep(0.11, 0.125, b.z);
+            roughnessFactor = mix(roughnessFactor, 0.32, lp * 0.85); } // a soft wet sheen on the lips`)
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           // light bleeding through skin: a warm glow along the edge of shadow
           #if NUM_DIR_LIGHTS > 0
@@ -231,7 +265,7 @@ export function detailAngler(model) {
             reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.16, 0.08) * directionalLights[0].color * smoothstep(-0.35, 0.15, nl) * (1.0 - smoothstep(0.15, 0.6, nl)) * 0.35; }
           #endif`);
       };
-      m.customProgramCacheKey = () => 'skin-detail-sun'; m.needsUpdate = true;
+      m.customProgramCacheKey = () => 'skin-detail-lips'; m.needsUpdate = true;
     }
   });
 }
@@ -257,7 +291,7 @@ export function dressHood(model) {
   }
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const hoodM = new THREE.MeshStandardMaterial({ color: 0x6a5838, roughness: 0.92, side: THREE.DoubleSide }), grp = new THREE.Group();
+  const hoodM = new THREE.MeshStandardMaterial({ name: 'Cloth_hood', color: 0x6a5838, roughness: 0.92, side: THREE.DoubleSide }), grp = new THREE.Group();
   grp.add(new THREE.Mesh(g, hoodM));
   // the rim of the hood opening and the cord through it
   const rim = []; for (let i = 0; i <= 16; i++) { const u = i / 16 * 2 - 1, y = top - 0.012 - 0.025 * (1 - u * u); rim.push(new THREE.Vector3(u * 0.092, y, bz(y) - 0.016 + u * u * 0.012)); }
@@ -301,7 +335,7 @@ export function dressHoodUp(model) {
     const a = j * (NU + 1) + i, b = a + NU + 1; idx.push(a, a + 1, b, a + 1, b + 1, b);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const hoodM = new THREE.MeshStandardMaterial({ color: 0x6a5838, roughness: 0.6, side: THREE.DoubleSide }), out = [];
+  const hoodM = new THREE.MeshStandardMaterial({ name: 'Cloth_hood_up', color: 0x6a5838, roughness: 0.88, side: THREE.DoubleSide }), out = []; // named Cloth so it soaks through and darkens in the rain like the jacket
   out.push(new THREE.Mesh(g, hoodM));
   // a rolled rim round the face opening, and the drawcords hanging from it under the chin
   const rim = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * Math.PI * 2; rim.push(at(Math.cos(a) * 0.98 * 1.02, 0.1 + Math.sin(a) * 0.8 * 1.02)); }
@@ -460,9 +494,26 @@ export function dressAngler(model) {
   const top = box.max.y, rx = size.x / 2, rz = size.z / 2;
   const eyeY = eyes ? eyes.getCenter(new THREE.Vector3()).y : top - size.y * 0.42, eyeZ = eyes ? eyes.max.z : box.max.z;
   const grp = new THREE.Group();
-  const capM = new THREE.MeshStandardMaterial({ color: 0x22313f, roughness: 0.88 });
-  const brimM = new THREE.MeshStandardMaterial({ color: 0x1a2530, roughness: 0.8, side: THREE.DoubleSide });
-  const patchM = new THREE.MeshStandardMaterial({ color: 0xe8792a, roughness: 0.6 });
+  const capM = new THREE.MeshStandardMaterial({ name: 'Cloth_cap', color: 0x22313f, roughness: 0.88 });
+  const brimM = new THREE.MeshStandardMaterial({ name: 'Cloth_capbrim', color: 0x1a2530, roughness: 0.8, side: THREE.DoubleSide });
+  // embroidered front badge: a rounded orange patch with a stitched edge, and a leaping bass, instead of a flat orange block
+  const badge = (() => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 150; const g = c.getContext('2d'); if (!g) return null;
+    const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+    rr(6, 6, 244, 138, 40); g.fillStyle = '#e2722a'; g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#7a3410'; g.stroke();
+    rr(18, 18, 220, 114, 30); g.setLineDash([9, 6]); g.lineWidth = 3; g.strokeStyle = '#ffd9a8'; g.stroke(); g.setLineDash([]);
+    // a bass: dorsal fin, full body with a forked tail, open mouth, eye and gill line
+    g.fillStyle = '#fff4e2';
+    g.beginPath(); g.moveTo(104, 46); g.lineTo(112, 30); g.lineTo(122, 37); g.lineTo(132, 31); g.lineTo(140, 47); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(60, 72); g.quadraticCurveTo(70, 48, 100, 45); g.bezierCurveTo(130, 42, 158, 54, 178, 74); g.lineTo(204, 58); g.lineTo(196, 86); g.lineTo(212, 110); g.lineTo(182, 96);
+    g.bezierCurveTo(158, 108, 118, 108, 92, 100); g.bezierCurveTo(80, 96, 70, 92, 64, 86); g.lineTo(50, 92); g.lineTo(60, 80); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(118, 102); g.lineTo(124, 116); g.lineTo(134, 104); g.closePath(); g.fill();
+    g.fillStyle = '#7a3410'; g.beginPath(); g.arc(78, 63, 4.5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#e2722a'; g.lineWidth = 3; g.beginPath(); g.moveTo(92, 54); g.quadraticCurveTo(100, 72, 92, 92); g.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  })();
+  const patchM = badge ? new THREE.MeshStandardMaterial({ map: badge, transparent: true, alphaTest: 0.35, roughness: 0.75 }) : new THREE.MeshStandardMaterial({ color: 0xe8792a, roughness: 0.6 });
   const base = eyeY + (top - eyeY) * 0.4, crownH = (top - base) * 1.1, cx = rx * 1.09, cz = rz * 1.07;
   // ball-cap crown: a dome that sits low on the forehead and a touch higher at the back
   const cg = new THREE.SphereGeometry(1, 30, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
@@ -497,13 +548,25 @@ export function dressAngler(model) {
     }
     g.computeVertexNormals(); return g;
   };
-  const lensL = new THREE.Mesh(lensGeo(0.07, 0.95), lensM), lensR = new THREE.Mesh(lensGeo(-0.95, -0.07), lensM);
+  lensM.vertexColors = true; // gradient tint: darkest across the top of the lens, a touch lighter low down
+  const tint = (g) => { const p = g.attributes.position, col = []; for (let k = 0; k < p.count; k++) { const y = p.getY(k) / gh + 0.5, v = 0.55 + 0.45 * Math.min(1, Math.max(0, 1 - y)); col.push(v * 0.85, v * 0.92, v); } g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g; };
+  const lensL = new THREE.Mesh(tint(lensGeo(0.07, 0.95)), lensM), lensR = new THREE.Mesh(tint(lensGeo(-0.95, -0.07)), lensM);
   for (const l of [lensL, lensR]) { l.position.set(c.x, gy, gz); grp.add(l); }
   const topBar = new THREE.Mesh(new THREE.CylinderGeometry(gr * 1.004, gr * 1.004, gh * 0.16, 24, 1, true, -1.0, 2.0), frameM);
   topBar.position.set(c.x, gy + gh * 0.45, gz); grp.add(topBar);
+  // temple arms: slim rounded arms from a hinge at each lens corner, running back over the ear and hooking down behind it (was a flat box)
   for (const sx of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.007, rz * 1.25), frameM);
-    arm.position.set(c.x + sx * gr * Math.sin(0.98), gy + gh * 0.3, gz + gr * Math.cos(0.98) - rz * 0.6); arm.rotation.y = -sx * 0.06; grp.add(arm);
+    const hx = c.x + sx * gr * Math.sin(0.98), hy = gy + gh * 0.3, hz = gz + gr * Math.cos(0.98), L = rz * 1.25;
+    const pts = [[0, 0, 0], [0.002, 0.0005, -L * 0.25], [0.005, 0.001, -L * 0.55], [0.0075, 0, -L * 0.85], [0.0075, -0.008, -L * 1.0], [0.006, -0.02, -L * 1.06]]
+      .map(([x, y, z]) => new THREE.Vector3(hx + sx * x, hy + y, hz + z));
+    const tg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 1, 6, false), tp = tg.attributes.position;
+    // taper: thick at the hinge, thinner over the ear, a rounded tip; flattened a little top to bottom
+    { const cen = new THREE.CatmullRomCurve3(pts).getSpacedPoints(24); for (let k = 0; k < tp.count; k++) { const seg = Math.floor(k / 7), q = cen[Math.min(24, seg)], t = seg / 24;
+      const r = 0.0028 * (1 - 0.35 * t) * (t > 0.92 ? 1.25 : 1), dx = tp.getX(k) - q.x, dy = tp.getY(k) - q.y, dz = tp.getZ(k) - q.z, l = Math.hypot(dx, dy, dz) || 1;
+      tp.setXYZ(k, q.x + dx / l * r * 0.8, q.y + dy / l * r * 1.15, q.z + dz / l * r); } tg.computeVertexNormals(); }
+    grp.add(new THREE.Mesh(tg, frameM));
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.008, 10), frameM); hinge.position.set(hx, hy, hz - 0.002); grp.add(hinge);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0036, 8, 6), frameM); tip.position.copy(pts[pts.length - 1]); grp.add(tip);
   }
   // the back of the cap: six stitched panel seams, an arched opening over the hair with the snapback strap across it
   {
@@ -743,7 +806,13 @@ export async function upgradeWorld(world, scene, ctx) {
       i1.getWorldPosition(va); p1.getWorldPosition(vb); ax.copy(va).sub(vb).normalize();
       h.getWorldPosition(vc); m1.getWorldPosition(hd); hd.sub(vc).normalize();
       for (const f of ['index', 'middle', 'ring', 'pinky']) [1.0, 1.2, 0.8].forEach((a, j) => { const b = bones[`${f}_0${j + 1}_${side}`]; if (b) rotW(b, ax, a * k); });
-      const t1 = bones['thumb_01_' + side], t2 = bones['thumb_02_' + side]; if (t1) rotW(t1, hd, 0.5 * k); if (t2) rotW(t2, ax, 0.6 * k);
+      const t1 = bones['thumb_01_' + side], t2 = bones['thumb_02_' + side], t3 = bones['thumb_03_' + side]; if (t1) rotW(t1, hd, 0.5 * k);
+      // the thumb's own joints bend in toward the palm, so it wraps whatever the hand holds instead of standing straight up
+      if (t2 && t3) {
+        const kk = Math.abs(k), pal = vt.crossVectors(ax, hd).multiplyScalar(side === 'l' ? -1 : 1).normalize(); // palm side of the hand
+        for (const [tb, a] of [[t2, 0.45], [t3, 0.55]]) { tb.getWorldPosition(va); (tb === t2 ? t3 : null)?.getWorldPosition(vb); if (tb === t3) { t2.getWorldPosition(vb); vb.sub(va).negate(); } else vb.sub(va);
+          const fx = vb.normalize().clone().cross(pal).normalize(); rotW(tb, fx, a * kk); }
+      }
     };
     let curlSign = 1;
     // grip: a point in the right palm the rod butt follows
@@ -751,7 +820,7 @@ export async function upgradeWorld(world, scene, ctx) {
     angler.userData.handR = grip;
     let raise = 0, fight = 0; const baseY = model.position.y;
     // body motion: wind-up and follow-through on the cast, leaning back into a fish, and a little breathing at rest
-    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0, castShift = 0, stretchT = -1, stretchNext = 20;
+    let lastMode = '', modeT = 0, clock = 0, lean = 0, twist = 0, headY = 0, headP = 0, sway = 0, kneel = 0, sit = 0, breathPh = 0, castShift = 0, stretchT = -1, stretchNext = 20, steerS = 0;
     const qAx = new THREE.Quaternion(), qPar = new THREE.Quaternion(), tAx = new THREE.Vector3();
     const tilt = (bn, x, y, a, z = 0) => {
       const b = bones[bn]; if (!b || Math.abs(a) < 1e-4) return;
@@ -814,6 +883,11 @@ export async function upgradeWorld(world, scene, ctx) {
       // breathing: the chest lifts and settles, quicker and deeper while he fights a fish; the neck takes it back out so the head stays steady
       breathPh += dt * Math.PI * 2 * (0.24 + fight * 0.22); const br = Math.max(0, Math.sin(breathPh)) * (0.018 + fight * 0.02);
       tilt('spine_03', 1, 0, -br); tilt('neck_01', 1, 0, br * 0.8);
+      // at the wheel: he leans into the turns and his head keeps level, and the hull's slap on the chop jolts through his back
+      const stT = mode === 'drive' ? (angler.userData.steer || 0) : 0, spK = mode === 'drive' ? (angler.userData.speedK || 0) : 0;
+      steerS += (stT - steerS) * Math.min(1, dt * 2.5);
+      if (Math.abs(steerS) > 0.002) { tilt('spine_02', 0, 0, steerS * 0.09, 1); tilt('spine_03', 0, 0, steerS * 0.07, 1); tilt('neck_01', 0, 0, -steerS * 0.1, 1); }
+      if (spK > 0.05) { const jb = (Math.sin(clock * 9.3) * 0.6 + Math.sin(clock * 14.1 + 1.3) * 0.4) * 0.018 * spK; tilt('spine_03', 1, 0, jb); tilt('head', 1, 0, -jb * 0.6); }
       // now and then, waiting on a cast, he works the stiffness out: rolls his head toward one shoulder, then the other, and arches his upper back
       if (mode === 'aim' && modeT > 3 && (angler.userData.walkK || 0) < 0.1 && stretchT < 0) { stretchNext -= dt; if (stretchNext < 0) { stretchT = 0; stretchNext = 35 + Math.random() * 35; } }
       if (stretchT >= 0) {
@@ -897,8 +971,11 @@ export async function upgradeWorld(world, scene, ctx) {
     };
     // hero shot: thumb over the lower jaw and fingers under it; the other hand flat under the belly, palm up, fingers reaching across and curling round
     const DOWN = new THREE.Vector3(0, -1, 0), cr = new THREE.Vector3(), hangT = new THREE.Vector3(), fwW = new THREE.Vector3(), sdW = new THREE.Vector3();
+    const resetFingers = (sd) => { for (const fn of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const j of ['01', '02', '03']) { const k = `${fn}_${j}_${sd}`; if (bones[k] && rest.has(k)) bones[k].quaternion.copy(rest.get(k)); } };
     angler.userData.holdFish = (mouth, belly) => {
-      armIK('r', mouth, -0.5, -0.9, -0.2, 0); twistW('r', -1.2); fist('r', curlSign * 0.8);
+      // fingers start from rest so the rod grip from the main pose doesn't stack on top: a firm hook under the jaw, thumb pressed over the lip
+      resetFingers('r'); resetFingers('l');
+      armIK('r', mouth, -0.5, -0.9, -0.2, 0); twistW('r', -1.2); fist('r', curlSign * 0.95);
       armIK('l', belly, 0.35, -1, -0.35, 0);
       // fingers run across the belly, away from his chest, so they can wrap up the far side
       angler.getWorldQuaternion(qp); fwW.set(0, 0, 1).applyQuaternion(qp); fwW.y = 0;
@@ -916,7 +993,7 @@ export async function upgradeWorld(world, scene, ctx) {
         const u = bones['upperarm_' + sd]; if (!u) continue; u.getWorldPosition(hangT);
         hangT.y -= 0.5; hangT.addScaledVector(fwW, 0.05 + swing * sg).addScaledVector(sdW, -sx * 0.035);
         // start the fingers from their rest pose so the rod grip from the main pose doesn't stack on top of this loose curl
-        for (const fn of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const j of ['01', '02', '03']) { const k = `${fn}_${j}_${sd}`; if (bones[k] && rest.has(k)) bones[k].quaternion.copy(rest.get(k)); }
+        resetFingers(sd);
         armIK(sd, hangT, sx * 0.25, -0.3, -1, 0);
         bones['lowerarm_' + sd].getWorldPosition(E); bones['hand_' + sd].getWorldPosition(H);
         orientHand(sd, H.clone().sub(E).addScaledVector(fwW, 0.08), sdW.clone().multiplyScalar(-sx)); fist(sd, curlSign * 0.32);

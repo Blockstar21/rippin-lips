@@ -41,7 +41,9 @@ const Q = QUALITY[qName] || QUALITY.high;
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 const DPR = window.devicePixelRatio || 1;
-const PR_MAX = Math.min(DPR, Q.pr), PR_MIN = Math.min(PR_MAX, Q.prMin);
+let inFrame = false; try { inFrame = window.top !== window.self; } catch (e) { inFrame = true; }
+const PHONE_FRAME = inFrame && matchMedia('(pointer: coarse)').matches; // a phone showing the game inside another page has less graphics memory to spare
+const PR_MAX = Math.min(DPR, PHONE_FRAME ? Math.min(Q.pr, 1.25) : Q.pr), PR_MIN = Math.min(PR_MAX, Q.prMin);
 let prNow = PR_MAX;
 renderer.setPixelRatio(prNow);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -72,6 +74,16 @@ const assetsReady = upgradeWorld(world, scene, { angler: boat.userData.angler, l
 // post-processing
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.msaa }));
 composer.addPass(new RenderPass(scene, camera));
+// one bad pixel (not-a-number or an overflowed highlight) gets smeared over the whole screen by the bloom blur and turns it black,
+// so clean every pixel here first: anything that isn't a sane number becomes black, and very bright highlights are capped
+composer.addPass(new ShaderPass({
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv);
+      bool bad = isnan(c.r) || isnan(c.g) || isnan(c.b) || isinf(c.r) || isinf(c.g) || isinf(c.b) || !(abs(c.r) < 60000.0) || !(abs(c.g) < 60000.0) || !(abs(c.b) < 60000.0);
+      gl_FragColor = bad ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(clamp(c.rgb, 0.0, 48.0), c.a); }`,
+}));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.6, 0.92);
 if (Q.bloom) composer.addPass(bloom);
 const grade = new ShaderPass({
@@ -200,7 +212,8 @@ function governFrameRate(rawDt) {
   let next = prNow;
   if (avg > 1 / 42) next = Math.max(PR_MIN, prNow * (avg > 1 / 28 ? 0.8 : 0.9));
   else if (avg < 1 / 57 && prNow < PR_MAX) next = Math.min(PR_MAX, prNow * 1.08);
-  if (Math.abs(next - prNow) > 0.02) { const down = next < prNow; prNow = next; resize(); perf.cool = down ? 1.5 : 4; }
+  if (next > prNow && perf.capped) next = prNow; // it climbed and had to drop again: stay put instead of rebuilding the screen buffers back and forth
+  if (Math.abs(next - prNow) > 0.06 || (next === PR_MIN && prNow !== PR_MIN)) { const down = next < prNow; if (down && perf.rose) perf.capped = true; if (!down) perf.rose = true; prNow = next; resize(); perf.cool = down ? 3 : 8; }
 }
 
 // ---------- lures ----------
@@ -2170,13 +2183,17 @@ function updateRod(dt) {
       else if (G.mode === 'drive') { hoodSt.on = want; angler.userData.hoodUp(want); }
     }
   }
+  angler.userData.steer = G.mode === 'drive' ? I.steer * clamp(Math.abs(B.speed) / 10, 0, 1) : 0;
+  angler.userData.speedK = G.mode === 'drive' ? clamp(Math.abs(B.speed) / 14, 0, 1) * (0.5 + 0.5 * clamp(waveState.amp * 4, 0, 1)) : 0;
   if (slimeWipe.last !== G.mode) { if (G.mode === 'aim') slimeWipe.pend = slimeWipe.last === 'release' || slimeWipe.last === 'keep' || slimeWipe.last === 'catch'; else slimeWipe.pend = false; slimeWipe.last = G.mode; }
   const aw = bowWorld();
   const face = angler.rotation.y + B.heading;
   const dir = new V3(Math.sin(face), 0, Math.cos(face)), right = new V3(dir.z, 0, -dir.x);
   if (angler.userData.pose) {
     let look = null;
-    if ((G.mode === 'fight' || G.mode === 'release' || G.mode === 'keep') && G.hooked) look = G.hooked.pos; else if (L.state === 'water' || L.state === 'flight') look = L.pos;
+    if ((G.mode === 'fight' || G.mode === 'release' || G.mode === 'keep') && G.hooked) look = G.hooked.pos;
+    // holding up a catch: he looks the fish over, then up at you with it, then back down at it
+    else if (G.mode === 'catch' && G.hooked) { const ct = (G.catchT || 0) % 6; look = ct > 1.6 && ct < 3.8 && !(VR && VR.active) ? camera.getWorldPosition(new V3()) : G.hooked.pos; } else if (L.state === 'water' || L.state === 'flight') look = L.pos;
     else if (G.mode === 'aim' || G.mode === 'charge') look = rodTip.clone().addScaledVector(dir, 18).setY(0);
     // every so often he glances down at the bow graph to check depth and fish, then back out to the water
     const bs = boat.userData.bowScreen;
@@ -2224,7 +2241,12 @@ function updateRod(dt) {
   } else if (G.mode === 'drive' && angler.userData.hangHands) {
     // walking to or from the console with the rod stowed: empty hands swing at his sides instead of gripping a rod that isn't there
     angler.userData.hangHands(Math.sin((angler.userData.walkPh || 0)) * 0.11 * (angler.userData.walkK || 0));
-  } else if (angler.userData.leftHand) { if (G.mode === 'charge' || G.mode === 'flight') angler.userData.leftHand(bowWorld().add(new V3(0, 0.95, 0)).addScaledVector(dir, 0.25).addScaledVector(right, -0.1)); else {
+  } else if (angler.userData.leftHand) { if (G.mode === 'charge' || G.mode === 'flight') {
+    // two-handed overhead cast: the left hand rides the butt of the rod through the load and the snap forward, then lets go and drops to his side
+    const butt = rodBase.clone().addScaledVector(d0, -0.2), rest0 = bowWorld().add(new V3(0, 0.95, 0)).addScaledVector(dir, 0.25).addScaledVector(right, -0.1);
+    const ft = G.mode === 'flight' && L.flight ? L.flight.t : 0, k = G.mode === 'charge' ? 1 : clamp(1 - (ft - 0.25) / 0.3, 0, 1);
+    angler.userData.leftHand(rest0.lerp(butt, k * k * (3 - 2 * k)));
+  } else {
     // left hand on the reel: turns the handle in little circles while reeling
     const cranking = (G.mode === 'retrieve' || G.mode === 'fight') && I.primary;
     crankA += cranking ? dt * (6 + REEL[G.reel - 1] * 9) : 0; crankK += ((cranking ? 1 : 0) - crankK) * Math.min(1, dt * 8);
@@ -2772,18 +2794,38 @@ function snapshot() {
 const clockRate = 720 / 900; // 12 game hours in 15 real minutes
 let last = performance.now();
 let frameNo = 0;
+let frameErrs = 0;
 function frame(now) {
   if (VR && VR.active) return; // the headset drives its own loop
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
-  governFrameRate(raw);
-  if (Q.shadowEvery && Q.shadows) { renderer.shadowMap.autoUpdate = false; if (frameNo % Q.shadowEvery === 0) renderer.shadowMap.needsUpdate = true; }
-  frameNo++;
-  step(dt);
-  updateEnvMap();
-  renderReflection();
-  composer.render();
+  if (gpuLost) { requestAnimationFrame(frame); return; } // wait for the browser to hand the graphics back
+  try {
+    governFrameRate(raw);
+    if (Q.shadowEvery && Q.shadows) { renderer.shadowMap.autoUpdate = false; if (frameNo % Q.shadowEvery === 0) renderer.shadowMap.needsUpdate = true; }
+    frameNo++;
+    step(dt);
+    updateEnvMap();
+    renderReflection();
+    composer.render();
+  } catch (e) { if (frameErrs++ < 5) console.warn('frame skipped', e); } // a bad frame never stops the game
   requestAnimationFrame(frame);
 }
+// When a phone runs short of graphics memory the browser takes the drawing surface away and the screen goes black.
+// Ask for it back, rebuild what lived only on the graphics chip, step the detail down, and remember that for next time.
+let gpuLost = false;
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault(); gpuLost = true;
+  try { const order = ['high', 'medium', 'low'], i = order.indexOf(qName); if (i >= 0 && i < 2) localStorage.setItem('rl_q2', order[i + 1]); } catch (er) { }
+  const el = $('gpuMsg'); if (el) el.style.display = 'flex';
+  setTimeout(() => { if (gpuLost) { const b = $('gpuReload'); if (b) b.style.display = 'inline-block'; } }, 4000);
+}, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  gpuLost = false; prNow = PR_MIN; perf.capped = true; envRT = null; envClock = -999;
+  try { world.waterU.uUseRefl.value = 0; } catch (e) { }
+  resize(); last = performance.now();
+  const el = $('gpuMsg'); if (el) el.style.display = 'none';
+  try { toast('Graphics reset. Running lighter on this phone.'); } catch (e) { }
+}, false);
 // ---------- VR (WebXR, e.g. Meta Quest) ----------
 let xrLast = 0, xrFrameNo = 0, vrHinted = {};
 const VR_HINTS = {
