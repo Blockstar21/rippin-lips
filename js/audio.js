@@ -1,4 +1,5 @@
 // Small synthesized sound kit (no audio files needed).
+import { rainLayers, rainMix, RAIN_SR } from './rain.js';
 export class Sfx {
   constructor() { this.ctx = null; }
   init() {
@@ -39,45 +40,23 @@ export class Sfx {
   // night chorus: cricket trills and the odd bullfrog
   cricket() { if (!this.ctx) return; const f = 4200 + Math.random() * 600; for (let i = 0; i < 3; i++) setTimeout(() => this.tone(f, f * 0.98, 0.045, 0.012), i * 55); }
   frog() { this.tone(160 + Math.random() * 40, 95, 0.35, 0.12, 'triangle'); setTimeout(() => this.tone(140, 85, 0.3, 0.09, 'triangle'), 380); }
-  // Rain: a soft broadband wash that drifts in level, a dense bed of small drops on the water, and a quieter patter
-  // of bigger drops on the boat. The drop beds are pre-rendered with every drop given a soft onset, and they wrap
-  // around their own ends, so nothing clicks and the loop never has a seam. Two copies play at slightly different
-  // speeds so the pattern never audibly repeats.
+  // Rain: five pre-rendered stereo layers (far hiss, fizz of drops on the water, heavy-rain sizzle, taps on the boat,
+  // storm roar), built from the physics of real rain in rain.js and mixed by how hard it's raining. They're rendered a
+  // layer per tick so starting the sound never stalls the game, and they loop seamlessly at different lengths.
   makeRain() {
-    const c = this.ctx, sr = c.sampleRate, out = c.createGain(); out.gain.value = 0; out.connect(this.master);
-    const drops = (secs, perSec, f0, f1, dur0, dur1, amp, noisy) => {
-      const len = Math.floor(sr * secs), b = c.createBuffer(1, len, sr), d = b.getChannelData(0), n = Math.floor(secs * perSec);
-      for (let k = 0; k < n; k++) {
-        const st = Math.floor(Math.random() * len), f = f0 * Math.pow(f1 / f0, Math.random()), du = dur0 + Math.random() * (dur1 - dur0), N = Math.floor(du * sr);
-        const a = amp * Math.pow(Math.random(), 1.6), att = Math.max(8, Math.floor(0.0015 * sr)), ph0 = Math.random() * 6.28;
-        let lp = 0;
-        for (let i = 0; i < N; i++) {
-          const env = (i < att ? (i / att) * (i / att) : 1) * Math.exp(-i / (N * 0.28));
-          // a falling chirp like a drop hitting water, or filtered noise for a tap on the hull
-          const v = noisy ? (lp += ((Math.random() * 2 - 1) - lp) * (f / sr * 6)) : Math.sin(ph0 + 2 * Math.PI * f * (1 - i / N * 0.35) * i / sr);
-          d[(st + i) % len] += v * env * a;
-        }
-      }
-      return b;
+    const c = this.ctx, out = c.createGain(); out.gain.value = 0; out.connect(this.master);
+    const R = { g: out, layers: {}, k: 1 }, gen = rainLayers();
+    const next = () => {
+      let it; try { it = gen.next(); } catch (e) { return; } if (it.done) return;
+      const [name, [L, Rt]] = it.value, b = c.createBuffer(2, L.length, RAIN_SR); b.copyToChannel(L, 0); b.copyToChannel(Rt, 1);
+      const s = c.createBufferSource(); s.buffer = b; s.loop = true; const g = c.createGain(); g.gain.value = rainMix(R.k)[name] || 0;
+      s.connect(g).connect(out); s.start(0, Math.random() * b.duration); R.layers[name] = g;
+      setTimeout(next, 30);
     };
-    const play = (buf, rate, type, freq, q, gain) => {
-      const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
-      const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-      const g = c.createGain(); g.gain.value = gain; s.connect(f).connect(g).connect(out); s.start(0, Math.random() * buf.duration); return g;
-    };
-    // the wash: broadband noise, rolled off at both ends so it's a hush rather than a hiss
-    const wash = c.createBufferSource(); wash.buffer = this.white; wash.loop = true;
-    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
-    const wg = c.createGain(); wg.gain.value = 0.5; wash.connect(hp).connect(lp).connect(wg).connect(out); wash.start();
-    // slow swells in the wash as the shower thickens and thins
-    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.12; lfo.connect(lg).connect(wg.gain); lfo.start();
-    const water = drops(5.3, 260, 1400, 4200, 0.006, 0.02, 0.22, false);
-    play(water, 1.0, 'lowpass', 6000, 0.5, 0.55); play(water, 0.93, 'lowpass', 5200, 0.5, 0.4);
-    const hull = drops(4.1, 26, 500, 1400, 0.012, 0.035, 0.35, true);
-    play(hull, 1.0, 'bandpass', 900, 0.6, 0.28);
-    return { g: out };
+    setTimeout(next, 50);
+    return R;
   }
+  setRainMix(k) { const R = this.rain; if (!R || Math.abs(k - R.k) < 0.01) return; R.k = k; const m = rainMix(k); for (const [n, g] of Object.entries(R.layers)) g.gain.setTargetAtTime(m[n] || 0, this.ctx.currentTime, 2); }
   loop(buf, type, freq, gain) {
     const c = this.ctx, s = c.createBufferSource(); s.buffer = buf; s.loop = true;
     const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq;
@@ -145,7 +124,8 @@ export class Sfx {
     this.motorOsc2.frequency.setTargetAtTime((35 + s.motor * 90) * 0.503, this.ctx.currentTime, 0.2);
     this.trollG.gain.setTargetAtTime(s.under ? 0 : (s.troll || 0) * 0.02, this.ctx.currentTime, 0.2);
     this.trollOsc.frequency.setTargetAtTime(700 + (s.troll || 0) * 260, this.ctx.currentTime, 0.3);
-    this.rain.g.gain.setTargetAtTime(s.under ? (s.rain || 0) * 0.025 : (s.rain || 0) * 0.16, this.ctx.currentTime, 1.6);
+    if (s.rain > 0) this.setRainMix(s.rain);
+    this.rain.g.gain.setTargetAtTime(s.under ? Math.min(1, s.rain || 0) * 0.03 : Math.min(1, s.rain || 0) * 0.2, this.ctx.currentTime, 1.6);
     if ((s.speed || 0) > 4 && !s.under) { this.slapT -= dt * (s.speed / 10) * (0.6 + (s.chop || 0) * 8); if (this.slapT <= 0) { this.slapT = 0.35 + Math.random() * 0.5; this.burst(0.09, 'lowpass', 220, 0.18 + Math.min(0.2, s.speed * 0.008), 1.2); } }
     this.drag.g.gain.setTargetAtTime(s.drag * 0.3, this.ctx.currentTime, 0.04);
     this.drag.f.frequency.setTargetAtTime(2500 + s.drag * 3000, this.ctx.currentTime, 0.05);

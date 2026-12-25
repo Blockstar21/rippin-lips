@@ -2101,10 +2101,12 @@ function placeBoatStart() {
 function updateBoat(dt) {
   const fwd = new V3(Math.sin(B.heading), 0, Math.cos(B.heading));
   if (G.mode === 'drive') {
-    B.throttle += (I.throttle - B.throttle) * Math.min(1, dt * 3);
+    // nobody's at the wheel until he has walked back and sat down: the boat waits for him instead of taking off on its own
+    const AWk = angler.userData.walk, atWheel = (VR && VR.active) || !AWk || !AWk.path.length;
+    B.throttle += ((atWheel ? I.throttle : 0) - B.throttle) * Math.min(1, dt * 3);
     const acc = B.throttle > 0 ? B.throttle * 4.5 : B.throttle * 3.5;
     B.speed += acc * dt;
-    B.heading -= I.steer * 0.75 * dt * clamp(B.speed / 4, -1, 1);
+    B.heading -= (atWheel ? I.steer : 0) * 0.75 * dt * clamp(B.speed / 4, -1, 1);
     if (I.mouseDX) G.camYawOff = clamp(G.camYawOff - I.mouseDX * 0.004, -2.5, 2.5);
     else G.camYawOff *= Math.exp(-dt * 0.6);
   } else {
@@ -2177,7 +2179,7 @@ function updateBoat(dt) {
   let walking = false;
   if (AW.path.length) {
     AW.path[AW.path.length - 1].copy(tgt);
-    const wp = AW.path[0], dv = wp.clone().sub(AW.pos), dl = dv.length(), st = Math.min(dl, dt * 1.5);
+    const wp = AW.path[0], dv = wp.clone().sub(AW.pos), dl = dv.length(), wr = Math.atan2(dv.x, dv.z), al = AW.relS === undefined ? 1 : clamp(Math.cos(Math.atan2(Math.sin(wr - AW.relS), Math.cos(wr - AW.relS))), 0.12, 1), st = Math.min(dl, dt * 1.5 * al); // he turns toward where he's going before he strides off
     if (dl > 1e-4) { AW.pos.addScaledVector(dv, st / dl); face = B.heading + Math.atan2(dv.x, dv.z); AW.ph += st * 7.5; walking = true; }
     if (dl - st < 0.02) AW.path.shift();
   } else AW.pos.copy(tgt);
@@ -2186,7 +2188,10 @@ function updateBoat(dt) {
   // running the big motor through rain or cold spray: he ducks his chin and hunches his shoulders against it
   { const hk = G.mode === 'drive' ? clamp((Math.abs(B.speed) - 7) / 10, 0, 1) * clamp((G.weather && G.weather.rain ? 1 : 0) + Math.max(0, (G.wind || 0) - 12) / 10, 0, 1) : 0; angler.userData.hunch = (angler.userData.hunch || 0) + (hk - (angler.userData.hunch || 0)) * Math.min(1, dt * 2.5); }
   if (G.keep) G.keep.arrived = !AW.path.length && AW.pos.distanceTo(tgt) < 0.03;
-  angler.rotation.y = face - B.heading;
+  // he turns his body rather than snapping round: a quick pivot, never an instant about-face (relative to the boat, so a hard turn at the wheel doesn't twist him in the seat)
+  { const rel = face - B.heading; if (AW.relS === undefined || (VR && VR.active) || G.mode === 'menu') AW.relS = rel;
+    else { const d = Math.atan2(Math.sin(rel - AW.relS), Math.cos(rel - AW.relS)), mx = dt * (walking ? 8 : 6.5); AW.relS += clamp(d * Math.min(1, dt * 12), -mx, mx); }
+    angler.rotation.y = AW.relS; }
   angler.position.copy(AW.pos);
   angler.userData.releaseK = rk;
   boat.userData.motor.rotation.y = -I.steer * 0.4 * (G.mode === 'drive' ? 1 : 0);
@@ -2310,6 +2315,7 @@ function updateDeckRain(dt) {
     D.mx.makeScale(sc, 1, sc).setPosition(q.x, DRY, q.z); D.m.setMatrixAt(n, D.mx); D.col.setScalar((1 - u) * 0.8); D.m.setColorAt(n, D.col); n++; }
   D.m.count = n; D.m.instanceMatrix.needsUpdate = true; if (D.m.instanceColor) D.m.instanceColor.needsUpdate = true;
 }
+const limbEase = { key: '', t: 0 }; let deckK = 0;
 let glassK = 0; const DECKY = 0.43, DRY = 0.437, DRS = 1;
 function updateHeadlamp() {
   const hb = angler.userData.headBone; if (!hb) return;
@@ -2419,7 +2425,7 @@ function updateRod(dt) {
     const sw = Math.sin((angler.userData.walkPh || 0)) * 0.11 * (angler.userData.walkK || 0);
     if (angler.userData.hangHands) angler.userData.hangHands(sw);
     else angler.userData.driveHands(angler.localToWorld(new V3(-0.24, 0.86, 0.06 + sw)), angler.localToWorld(new V3(0.24, 0.86, 0.06 - sw)));
-} else if (G.mode === 'drive' && angler.userData.driveHands && boat.userData.wheel && !((angler.userData.walkK || 0) > 0.3)) {
+} else if (G.mode === 'drive' && angler.userData.driveHands && boat.userData.wheel && !((angler.userData.walkK || 0) > 0.3) && !(angler.userData.walk && angler.userData.walk.path.length && !(VR && VR.active))) {
     // the wheel may be merged into the hull, so place the grips from its own transform inside the boat
     const wh = boat.userData.wheel; wheelTurn += (-I.steer * 1.4 - wheelTurn) * Math.min(1, dt * 6);
     const wm = new THREE.Matrix4().compose(wh.position, new THREE.Quaternion().setFromEuler(new THREE.Euler(wh.rotation.x, wh.rotation.y, wheelTurn)), wh.scale).premultiply(boat.matrixWorld);
@@ -2486,6 +2492,13 @@ function updateRod(dt) {
     }
     angler.userData.leftHand(reelT);
   } }
+  // a change of hold eases the arms and legs over about a quarter second rather than snapping in one frame
+  if (angler.userData.limbEase) {
+    const AWh = angler.userData.walk, hk = G.mode + (G.mode === 'drive' && AWh && !AWh.path.length && (angler.userData.walkK || 0) < 0.3 ? 'w' : '') + (G.keep && G.keep.gone ? 'g' : '') + (G.rel && G.rel.gone ? 'g' : '');
+    if (hk !== limbEase.key) { if (limbEase.key && !(VR && VR.active) && G.mode !== 'menu') limbEase.t = 0.55; limbEase.key = hk; }
+    if (limbEase.t > 0) { limbEase.t -= dt; angler.userData.limbEase(Math.min(1, dt * 7)); angler.updateMatrixWorld(true); if (angler.userData.handR && G.mode !== 'drive') angler.userData.handR.getWorldPosition(rodBase); }
+    else angler.userData.limbEase(1);
+  }
   const castFlex = G.mode === 'flight' && L.flight && !L.flight.feather && L.flight.t < 0.55;
   if (castFlex) {
     // the rod loads deep against the throw, then whips past straight and shivers back and forth before settling
@@ -2508,8 +2521,12 @@ function updateRod(dt) {
   const spinning = ((G.mode === 'retrieve' || G.mode === 'fight') && I.primary) || idleCrank.t >= 0 || idleCrank.engage > 0 ? REEL[G.reel - 1] * dt * 22 : 0;
   rodTip.copy(rod.pose(rodBase, (i, n) => { const s = (i + 0.5) / n; return tmpA.copy(d0).lerp(lineDir, clamp(bend * s * s, 0, 0.95)).normalize(); }, vis, spinning));
   // running between spots the rod doesn't vanish: it lies strapped down along the front deck, tip forward, the lure hooked in the keeper
-  if (G.mode === 'drive' && !LAKE.salt && !(VR && VR.active)) { boat.updateMatrixWorld(); const db = boat.localToWorld(new V3(-0.78, DECKY, -0.15)), dd = boat.localToWorld(new V3(-0.7, DECKY, 2.0)).sub(db).normalize();
-    rodTip.copy(rod.pose(db, () => dd, true, 0)); }
+  // laying it down and picking it back up, it swings between his hand and the deck instead of jumping there
+  const deckOn = G.mode === 'drive' || G.mode === 'keep' || G.mode === 'release'; // and while both hands are busy with a fish he sets it down there too
+  deckK += ((deckOn && !LAKE.salt && !(VR && VR.active) ? 1 : 0) - deckK) * Math.min(1, dt * 2.8); if (LAKE.salt || (VR && VR.active)) deckK = 0;
+  if (deckK > 0.01 && (deckOn || (vis && (G.mode === 'aim' || G.mode === 'catch')))) { boat.updateMatrixWorld(); const db = boat.localToWorld(new V3(-0.78, DECKY, -0.15)), dd = boat.localToWorld(new V3(-0.7, DECKY, 2.0)).sub(db).normalize();
+    const e = deckK > 0.99 ? 1 : deckK * deckK * (3 - 2 * deckK), b2 = e < 1 ? rodBase.clone().lerp(db, e) : db, d2 = e < 1 ? d0.clone().lerp(dd, e).normalize() : dd;
+    rodTip.copy(rod.pose(b2, () => d2, true, 0)); }
 
   // line
   const a = lineGeo.attributes.position.array;

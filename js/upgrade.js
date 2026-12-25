@@ -1125,6 +1125,9 @@ export async function upgradeWorld(world, scene, ctx) {
         orientHand(sd, H.clone().sub(E).addScaledVector(fwW, 0.08), sdW.clone().multiplyScalar(-sx)); fist(sd, curlSign * 0.32);
       }
     };
+    // when he switches from one hold to another (rod to wheel, fish to rod, seat to standing) the limbs ease over instead of jumping in one frame
+    const smB = Object.values(bones).filter(Boolean), smQ = smB.map((b) => b.quaternion.clone());
+    angler.userData.limbEase = (k) => { for (let i = 0; i < smB.length; i++) { const b = smB[i]; if (k < 1) b.quaternion.copy(smQ[i].slerp(b.quaternion, k)); else smQ[i].copy(b.quaternion); } };
     angler.userData.pose('aim', 0, 1);
     window.__anglerOK = true;
   })().catch((e) => {
