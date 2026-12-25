@@ -1426,7 +1426,23 @@ export function buildBoat() {
   };
   const SRGB = THREE.SRGBColorSpace;
   const hullN = flakeN.clone(); hullN.repeat.set(60, 12); hullN.needsUpdate = true;
-  const hullMat = (mirror) => new THREE.MeshPhysicalMaterial({ map: paintHull(mirror), roughness: 0.32, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.55, normalMap: hullN, normalScale: new THREE.Vector2(0.12, 0.12) });
+  // roughness map laid out like the paint: glossy waxed gelcoat with faint swirl marks, duller bottom paint, a matte scum line,
+  // rubbed patches along the gunwale and dried water spots above the waterline; the vinyl lettering stays the glossiest
+  const hullRough = (() => {
+    const W = 1024, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+    const vy = (y) => (1 - (y + 0.6) / 1.12) * H, gy = (v) => `rgb(${v},${v},${v})`;
+    let s = 41; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    g.fillStyle = gy(84); g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 260; i++) { const x = r() * W, y = r() * vy(0.0), rad = 10 + r() * 40; g.strokeStyle = `rgba(${r() < 0.5 ? '40,40,40' : '150,150,150'},${0.05 + r() * 0.06})`; g.lineWidth = 1 + r() * 2; g.beginPath(); g.arc(x, y, rad, r() * 6, r() * 6 + 1.5 + r() * 2); g.stroke(); }
+    g.fillStyle = gy(185); g.beginPath(); g.moveTo(0, vy(-0.02)); for (let x = 0; x <= W; x += 16) { const u = x / W; g.lineTo(x, vy(-0.04 + 0.22 * Math.pow(sstep(0.62, 1, u), 1.3))); } g.lineTo(W, H); g.lineTo(0, H); g.fill();
+    for (let x = 0; x < W; x += 2) { const u = x / W, top = -0.04 + 0.22 * Math.pow(sstep(0.62, 1, u), 1.3), y0 = vy(top + 0.02 + 0.045 * (0.5 + 0.5 * Math.sin(u * 37 + Math.sin(u * 11) * 2)));
+      const gl = g.createLinearGradient(0, y0, 0, vy(top - 0.005)); gl.addColorStop(0, 'rgba(160,160,160,0)'); gl.addColorStop(1, 'rgba(160,160,160,.85)'); g.fillStyle = gl; g.fillRect(x, y0, 2, vy(top - 0.005) - y0); }
+    for (let i = 0; i < 900; i++) { const u = r(), top = -0.04 + 0.22 * Math.pow(sstep(0.62, 1, u), 1.3), y = vy(top + 0.06 + r() * 0.2); g.fillStyle = `rgba(150,150,150,${0.15 + r() * 0.25})`; g.beginPath(); g.arc(u * W, y, 0.8 + r() * 2.2, 0, 6.3); g.fill(); }
+    for (let i = 0; i < 26; i++) { const x = 260 + r() * 450, y = vy(0.36 + r() * 0.1); g.fillStyle = `rgba(140,140,140,${0.15 + r() * 0.2})`; g.fillRect(x, y, 10 + r() * 40, 2 + r() * 5); }
+    g.fillStyle = 'rgba(46,46,46,.7)'; g.fillRect(165 - 112, vy(0.24) - 15, 224, 30);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+  })();
+  const hullMat = (mirror) => new THREE.MeshPhysicalMaterial({ map: paintHull(mirror), roughness: 1, roughnessMap: hullRough, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.16, clearcoatRoughnessMap: hullRough, envMapIntensity: 0.55, normalMap: hullN, normalScale: new THREE.Vector2(0.12, 0.12) });
   const hull = new THREE.Mesh(hullGeo, [hullMat(false), hullMat(true)]); boat.add(hull);
   // carpeted deck with hatch lids, rod locker and livewell outlines
   const deckTex = (() => {
@@ -1452,7 +1468,12 @@ export function buildBoat() {
   for (let i = 80; i >= 0; i--) { const u = i / 80, S = section(u); railPts.push(new THREE.Vector3(-S.pts[9][0] - 0.012, S.pts[9][1] - 0.01, S.z)); }
   const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts, false), 240, 0.022, 8, false), new THREE.MeshPhysicalMaterial({ color: 0x0c0c0e, roughness: 0.35, clearcoat: 0.6 }));
   boat.add(rail);
-  const seatM = new THREE.MeshPhysicalMaterial({ color: 0x23262b, roughness: 0.55, clearcoat: 0.3, sheen: 0.4, normalMap: carpetN, normalScale: new THREE.Vector2(0.25, 0.25) }); seatM.name = 'Deck_vinyl';
+  // worn vinyl: smoother, shinier patches where he sits and grips, duller in the creases
+  const wearR = (() => { const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); g.fillStyle = 'rgb(150,150,150)'; g.fillRect(0, 0, N, N);
+    let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 90; i++) { const x = r() * N, y = r() * N, rad = 8 + r() * 40, v = r() < 0.55 ? 95 : 190, gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(${v},${v},${v},${0.25 + r() * 0.3})`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; })();
+  const seatM = new THREE.MeshPhysicalMaterial({ color: 0x23262b, roughness: 0.92, roughnessMap: wearR, clearcoat: 0.3, sheen: 0.4, normalMap: carpetN, normalScale: new THREE.Vector2(0.25, 0.25) }); seatM.name = 'Deck_vinyl';
   const rb = (w, h, d, r, mat, x, y, z) => { const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, r), mat); m.position.set(x, y, z); boat.add(m); return m; };
   // driver and passenger consoles: hull-colour pods with a black dash, gauges and a wrap-around windshield
   const dashM = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.55 }), gaugeM = new THREE.MeshStandardMaterial({ color: 0xf2f2ea, roughness: 0.3, emissive: 0x222222 }), bezelM = new THREE.MeshStandardMaterial({ color: 0xc8ccd0, metalness: 1, roughness: 0.2 });

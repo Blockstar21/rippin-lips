@@ -20,6 +20,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { AtmosPass, mistFor, tagLook } from './atmos.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -31,8 +32,8 @@ const sfx = new Sfx();
 // ---------- renderer / scene ----------
 const QUALITY = {
   // pr is the most pixels per CSS pixel we draw; the frame-rate governor below drops toward prMin when a device struggles
-  high: { name: 'High', pr: 1.5, prMin: 0.85, shadows: true, refl: true, reflDiv: 2, bloom: true, msaa: 4, density: 1, shadowMap: 2048 },
-  medium: { name: 'Medium', pr: 1.5, prMin: 0.75, shadows: true, refl: true, reflDiv: 3, reflEvery: 2, shadowEvery: 2, bloom: true, msaa: 0, fxaa: true, density: 0.75, shadowMap: 1024, lite: true },
+  high: { name: 'High', atmos: true, ao: 1, pr: 1.5, prMin: 0.85, shadows: true, refl: true, reflDiv: 2, bloom: true, msaa: 4, density: 1, shadowMap: 2048 },
+  medium: { name: 'Medium', atmos: true, ao: 0, pr: 1.5, prMin: 0.75, shadows: true, refl: true, reflDiv: 3, reflEvery: 2, shadowEvery: 2, bloom: true, msaa: 0, fxaa: true, density: 0.75, shadowMap: 1024, lite: true },
   low: { name: 'Low', pr: 1, prMin: 0.6, shadows: false, refl: false, bloom: false, msaa: 0, fxaa: true, density: 0.45, lite: true },
 };
 let qName = matchMedia('(pointer: coarse)').matches || /OculusBrowser|Quest|Pico/i.test(navigator.userAgent || '') ? (/OculusBrowser|Quest|Pico/i.test(navigator.userAgent || '') ? 'low' : 'medium') : 'high'; // headsets start on Low so VR stays smooth
@@ -70,10 +71,18 @@ world.water.castShadow = false; world.sky.castShadow = false; world.terrain.cast
 setSkyRes(qName === 'high');
 const skyBlend = new SkyBlend();
 const assetsReady = upgradeWorld(world, scene, { angler: boat.userData.angler, low: qName === 'low', density: Q.density, shadows: Q.shadows, msaa: Q.msaa > 0, sunDir: world.skyU.uSunDir, sunCol: world.skyU.uSunCol });
+// rim light on the boat and the fisherman, and light glowing through his skin (ears and fingers) with the sun behind him
+const skinSSS = (m) => (/^Skin$/.test(m.name || '') ? [1.0, 0.38, 0.25] : null);
+tagLook(boat, { sss: skinSSS }); assetsReady.then(() => tagLook(boat, { sss: skinSSS })).catch(() => { });
+{ let n = 0; const iv = setInterval(() => { if (window.__anglerOK || ++n > 30) { clearInterval(iv); tagLook(boat, { sss: skinSSS }); } }, 1000); } // the detailed fisherman arrives a little later
 
 // post-processing
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.msaa }));
+// High and Medium keep the scene's depth as a texture so the atmosphere pass can read it (both composer buffers get one)
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.msaa, depthTexture: Q.atmos ? new THREE.DepthTexture(4, 4) : undefined }));
 composer.addPass(new RenderPass(scene, camera));
+// contact shading in corners and under things (High) and a low sunlit mist over the water (High and Medium)
+const atmos = Q.atmos ? new AtmosPass(camera, { ao: Q.ao || 0 }) : null;
+if (atmos) composer.addPass(atmos);
 // one bad pixel (not-a-number or an overflowed highlight) gets smeared over the whole screen by the bloom blur and turns it black,
 // so clean every pixel here first: anything that isn't a sane number becomes black, and very bright highlights are capped
 composer.addPass(new ShaderPass({
@@ -1387,6 +1396,8 @@ function updateEnv() {
   else { world.waterU.uDeep.value.setRGB(0.006, 0.04, 0.04).multiplyScalar(0.3 + light); world.waterU.uShallow.value.setRGB(0.06, 0.13, 0.08).multiplyScalar(0.3 + light); }
   if (storm.flash > 0.01) { const k = storm.flash; hemi.intensity += k * 1.7; hemi.color.lerp(C(0xdfe6ff), Math.min(1, k)); fogAbove.color.lerp(C(0x9aa4c0), Math.min(0.7, k * 0.8)); world.skyU.uCloudCol.value.lerp(C(0xe8ecff), Math.min(0.85, k)); }
   world.waterU.uFogCol.value.copy(fogAbove.color);
+  if (atmos) { const au = atmos.uniforms, mf = mistFor(h, G.weather); au.uMist.value = mf.den; au.uMistH.value = mf.h; au.uSunDir.value.copy(sd).normalize(); au.uSunCol.value.copy(cTmp);
+    au.uSunVis.value = clamp(sd.y * 5 + 0.25, 0, 1) * (1 - cloud * 0.85); au.uFogCol.value.copy(fogAbove.color); au.uTime.value = U.uTime.value; au.uUnder.value = G.camUnder ? 1 : 0; }
   world.mtn.material.emissive.copy(fogAbove.color).multiplyScalar(0.55); world.waterU.uFogDen.value = fogAbove.density; world.waterU.uRain.value = G.weather.rain ? 1 : 0;
   U.uCaustic.value = 0.8 * light * (1 - cloud * 0.75);
   waveState.amp = LAKE.salt ? 0.22 + G.wind * 0.03 : 0.06 + G.wind * 0.018; world.waterU.uAmp.value = waveState.amp;

@@ -1,5 +1,6 @@
 // Species, fish models and fish behaviour.
 import * as THREE from 'three';
+import { lookDefines } from './atmos.js';
 import { patchUnderwater, heightAt, habitatAt, rng, U, LAKE } from './world.js';
 
 // a: weight(lb) = a * length(in)^3
@@ -427,11 +428,11 @@ let hookedSwim;
 function bodyMats(sp, swim) {
   const silver = sp.salt || ['crap', 'wall', 'king', 'cuda', 'tuna', 'wahoo'].includes(sp.id);
   return [
-    patchUnderwater(new THREE.MeshPhysicalMaterial({
+    lookDefines(patchUnderwater(new THREE.MeshPhysicalMaterial({
       map: sp.tex, emissiveMap: sp.tex, emissive: 0x2a2a2a, normalMap: scaleNormals(), normalScale: new THREE.Vector2(0.7, 0.7),
       roughness: 0.32, metalness: silver ? 0.28 : 0.12, clearcoat: 1, clearcoatRoughness: 0.18, iridescence: sp.id === 'gill' || sp.id === 'crap' || silver ? 0.45 : 0.18, iridescenceIOR: 1.6,
-    }), { swim }),
-    patchUnderwater(new THREE.MeshStandardMaterial({ map: sp.finTex, roughness: 0.45, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02, depthWrite: false }), { swim }),
+    }), { swim }), [0.6, 0.45, 0.3]),
+    lookDefines(patchUnderwater(new THREE.MeshStandardMaterial({ map: sp.finTex, roughness: 0.45, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02, depthWrite: false }), { swim }), [1.4, 0.9, 0.55]),
     patchUnderwater(new THREE.MeshPhysicalMaterial({ map: sp.eyeTex, roughness: 0.04, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 }), { swim }),
   ];
 }
